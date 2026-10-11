@@ -4,6 +4,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 
+import db
+
+# Initialize database on app startup / import
+db.init_db()
+
 app = FastAPI(
     title="Task API",
     description="A lightweight in-memory CRUD to-do service.",
@@ -24,20 +29,15 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 # ---------------------------------------------------------------------------
-# In-memory task store
+# In-memory task store (will be phased out stage by stage)
 # ---------------------------------------------------------------------------
-SEED_TASKS: list[dict] = [
-    {"id": 1, "title": "Buy groceries", "done": False},
-    {"id": 2, "title": "Read a book", "done": True},
-    {"id": 3, "title": "Walk the dog", "done": False},
-]
-
-tasks: list[dict] = [t.copy() for t in SEED_TASKS]
+tasks: list[dict] = []
 
 
 def _next_id() -> int:
     """Return the next available task id."""
-    return max((t["id"] for t in tasks), default=0) + 1
+    current_tasks = db.get_all_tasks()
+    return max((t["id"] for t in current_tasks), default=0) + 1
 
 
 # ---------------------------------------------------------------------------
@@ -45,7 +45,8 @@ def _next_id() -> int:
 # ---------------------------------------------------------------------------
 def _find_task(task_id: int) -> dict | None:
     """Return a task dict by id, or None."""
-    return next((t for t in tasks if t["id"] == task_id), None)
+    current_tasks = db.get_all_tasks()
+    return next((t for t in current_tasks if t["id"] == task_id), None)
 
 
 # -- Error response models for docs ----------------------------------------
@@ -95,7 +96,7 @@ def list_tasks(
     offset: int = 0
 ):
     """Return every task in the store, with optional filtering and pagination."""
-    result = tasks
+    result = db.get_all_tasks()
     if done is not None:
         result = [t for t in result if t["done"] == done]
     if search:
@@ -125,8 +126,7 @@ def get_stats():
 )
 def reset_tasks():
     """Restores the tasks list to the initial seed state."""
-    tasks.clear()
-    tasks.extend([t.copy() for t in SEED_TASKS])
+    db.reset_to_seed()
     return {"message": "Tasks reset to initial state"}
 
 
