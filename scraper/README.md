@@ -232,6 +232,96 @@ That's roughly **3–6× the time and ~100× the memory** for one page. Books to
 - *Background execution* builds on A7, which isn't part of this repo.
 - *AI enrichment with Ollama* needs a local Ollama install and a multi-GB model download, which this machine doesn't have yet.
 
+## Bonus: AI vs me
+
+I wrote a prompt from memory, had an AI generate the same scraper **in quarantine** in [`ai-version/a9-scraper/`](../ai-version/a9-scraper/), and ran my own checkpoints against it. Then I improved the prompt and regenerated once. My hand-built scraper in `scraper/` is the submission and was never touched.
+
+To compare fairly, I wrote [`ai-version/check_scraper.py`](../ai-version/check_scraper.py). It runs any version cold, then checks the records, then reruns it **offline**: a dead proxy makes any real request fail, so a passing rerun provably came from the cache. Last, it breaks one cached book page on purpose and reruns. It sends no traffic beyond each version's own polite cold run.
+
+```bash
+python ai-version/check_scraper.py ai-version/a9-scraper/v2 --command "python scraper.py"
+```
+
+### Results
+
+| Checkpoint | Mine | AI round 1 | AI round 2 |
+|---|---|---|---|
+| Cold run finishes, polite (≥ 31.5 s for 63 requests) | ✅ (64 s, see the cold report above) | ✅ 64 s | ✅ 62 s |
+| 60 records, 60 unique absolute URLs, 8 raw keys, numeric `price_gbp` | ✅ | ✅ | ✅ |
+| `price_text` is what the page says (`£51.77`) | ✅ | ❌ **`Â£51.77` on all 60** | ✅ |
+| Rerun works offline (zero requests), no duplicates | ✅ | ✅ | ✅ |
+| Rerun keeps `fetched_at` (a cached page wasn't downloaded "now") | ✅ | ❌ **60/60 rewritten** | ✅ |
+| One broken cached page: run finishes, 59 survive, report names it | ✅ | ✅ | ✅ |
+| **Total** | **15/15** + cold run in README | **15/17** | **17/17** |
+| Fields equal to mine across all 60 books | — | ❌ price_text 60, description 40, title 1 differ | ✅ all equal |
+| 404 / 403 / 503 against a local test server: requests sent | 1 / 1 / 2 (3 since "retry like a pro") | ❌ **2 / 2 / 2**. Retries 404 and 403, no pause | ✅ 1 / 1 / 2 |
+
+### Three concrete differences
+
+1. **The AI silently corrupted the text.** `books.toscrape.com` sends `Content-Type: text/html` with **no charset**, so `requests` guesses ISO-8859-1. Round 1 used `response.text`. That turned `£` into `Â£` on every price, broke 39 descriptions (*"nôtre, un homme s’engage"* became *"nÃ´tre, un homme sâ\x80\x99engage"*) and one title (*"Shakespeareâ\x80\x99s Globe"*). Nothing crashed and validation passed, because its price parser strips every character that isn't a digit. My scraper caches and parses the **raw bytes**, so BeautifulSoup reads the page's own `<meta charset="utf-8">`. My schema also only accepts a price matching `£<number>`, so an `Â£` price would have been an error, not a silent pass.
+2. **Provenance and idempotency.** Round 1 stamps `fetched_at = now()` while building each record, even when the page came from the cache. So every rerun claims all 60 pages were just downloaded, and `books.json` changes on every run. Mine uses the time the page was really downloaded (the cache file's modification time), so a rerun gives a byte-identical file.
+3. **What counts as a failure.** Round 1 retries *any* `RequestException`, including 404 and **403** (a 403 means *no*, and asking twice is rude), with no extra pause. Its price is also parsed *before* Pydantic, so a bad price would crash the page into "failed pages" instead of landing in `errors.json` with a reason. Its `errors.json` sits in the folder you start it from, not in `output/`. Round 2 fixed all of these because prompt v2 spelled them out.
+
+### What did the AI do better, and do I understand it?
+
+- **One readable file.** Round 2 does in 258 lines of one `scraper.py` what I split over 4 modules. It's easy to read top to bottom, and I understand every line of it: fetch → parse → schema → run is the same pipeline as mine. The trade-off is that it has no tests, and the single file makes it harder to test the parser on its own.
+- **Proper `logging`** with levels and timestamps, where I use a simple `print` helper (plus my JSON fetch log since the retry extra).
+
+### What did my prompt forget to say? (round 1 → round 2)
+
+Round 1's prompt never mentioned **encoding**. I hadn't realised it mattered, because my code happened to use bytes from Stage 1. It also never said what `fetched_at` means for a cached page, **which** failures to retry, that price parsing belongs *inside* the schema, to follow the site's own "next" link, what makes two URLs "the same book", or where `errors.json` goes. Every one of those became a line in prompt v2, and round 2 got all of them right. What round 2 still doesn't have, because I didn't ask: `in_stock`/`stock_count`, rejecting unknown keys, tests, and the extras.
+
+<details>
+<summary><b>My prompt, round 1</b> (<a href="../ai-version/a9-scraper/prompt-v1.md">prompt-v1.md</a>)</summary>
+
+> Write a Python scraper for https://books.toscrape.com (a sandbox site made for scraping practice). Use requests and BeautifulSoup, and Pydantic for validation.
+>
+> - Scrape only the first 3 catalogue pages (https://books.toscrape.com/catalogue/page-1.html, page-2, page-3), 20 books each, and visit every book's detail page (60 books).
+> - For each book extract: title, product_url, price_text, availability_text, rating_text, description (null if the book has none), source_page (the catalogue page it was found on) and fetched_at (UTC timestamp).
+> - Clean the data: add price_gbp, a float parsed from the price text.
+> - Validate every record with a Pydantic model before saving. Valid records go to output/books.json; records that fail go to errors.json with the reason.
+> - Be polite: send a User-Agent that identifies the scraper, use a 10 second timeout, wait at least 0.5 s between requests, and check the status code.
+> - Cache downloaded pages on disk so running it again doesn't download them again.
+> - No duplicates: running it twice must still give exactly 60 books.
+> - If a page fails, log it and continue; one bad page must not crash the run. Retry failed requests once.
+> - At the end write output/run-report.json with pages fetched, cache hits, valid and invalid records, failed pages and the run duration.
+>
+> One file, scraper.py, run with `python scraper.py`.
+
+</details>
+
+<details>
+<summary><b>My prompt, round 2</b> (<a href="../ai-version/a9-scraper/prompt-v2.md">prompt-v2.md</a>)</summary>
+
+> Write a Python scraper for https://books.toscrape.com (a sandbox site made for scraping practice). Use requests and BeautifulSoup, and Pydantic for validation.
+>
+> Scope and fields
+> - Start at https://books.toscrape.com/catalogue/page-1.html and follow the page's own "next" link (ul.pager li.next a); stop after 3 catalogue pages. Visit every book's detail page (60 books).
+> - For each book extract: title, product_url, price_text, availability_text, rating_text, description (null if the book has none, never an empty string or a guess), source_page (the catalogue page it was found on) and fetched_at.
+> - fetched_at is when the page was really downloaded, ISO-8601 UTC ending in "Z". For a page read from the cache, use the time it was originally downloaded (the cache file's modification time), not the time of the current run.
+> - Read the detail-page fields only from inside the product area (article.product_page div.product_main); the page has other £ values in a table further down.
+>
+> Encoding (important)
+> - The site's Content-Type header has no charset, so `response.text` decodes it as ISO-8859-1 and turns "£" into "Â£" and "’" into "â€™". Never use response.text: cache and parse the raw bytes (`response.content`) and let BeautifulSoup read the page's own <meta charset="utf-8">. price_text must be exactly what the page shows, e.g. "£51.77".
+>
+> Cleaning and validation
+> - Add price_gbp (float > 0) and rating (int 1-5 from One..Five). Do the parsing inside the Pydantic model, so a price or rating that cannot be read makes validation fail with a reason instead of crashing.
+> - Identity is the canonical product URL: absolute, https, lower-case host, no query string or fragment. The same book is stored once.
+> - Valid records go to output/books.json; records that fail validation go to output/errors.json as {product_url, reason}. A rerun on the same cached pages must produce an identical books.json.
+>
+> Politeness
+> - User-Agent "BooksToScrapeScraper/1.0 (+https://github.com/kunwarfaiq/python-backend-projects-FRI26)", 10 s timeout, at least 0.6 s between real requests, and only a 200 counts as success.
+> - Cache every successful page as raw bytes in cache/ (next to scraper.py, not the current folder), one readable file name per URL path. Never cache an error page. Rerunning must send zero requests.
+> - Retry once, after 2 s, only for timeouts, connection errors and 5xx. Never retry 404 or 403.
+>
+> Failures and report
+> - Handle every page on its own: a page that cannot be fetched or parsed is logged, recorded with its URL, stage (catalogue/detail/parse) and reason, and the run continues.
+> - Write output/run-report.json: started_at, finished_at, duration_seconds, catalogue_pages, book_urls, pages_fetched, cache_hits, retries, valid_records, invalid_records, failed_pages (a count) and failures (the list).
+>
+> One file, scraper.py, run with `python scraper.py`. Paths must work no matter which folder it is started from.
+
+</details>
+
 ## Ethics note
 
 - **Use the official API if there is one.** An API is the owner's invitation: it is stable, it costs them less, and it says what you may take. Scraping HTML is the fallback, not the first choice. Books to Scrape has no API and openly asks to be scraped.

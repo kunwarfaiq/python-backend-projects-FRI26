@@ -1,0 +1,4 @@
+cache/
+errors.json
+output/
+__pycache__/
