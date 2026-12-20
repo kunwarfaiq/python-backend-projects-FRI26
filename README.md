@@ -92,6 +92,35 @@ The quarantine line held both raw answers, `"category":"shopping"` twice. The re
 
 [`test_triage.py`](test_triage.py) proves the paths with a fake model, no real calls: bad input is a 400 that costs no call, stub mode, a fenced answer with chatter is parsed, **one repair fixes a bad answer** (the model sees its own answer and the error), and two bad answers mean exactly 2 calls, a 422 with no model text in it, and a quarantine line.
 
+### Fit to run in production
+
+| Rule | How |
+|---|---|
+| **Real timeout** | `timeout=30` on the client (`LLM_TIMEOUT_SECONDS`), not the SDK's 10-minute default. When it fires and the retries run out, the endpoint returns **504** |
+| **Retries: mine, not the SDK's** | **I chose my own retry logic and set the SDK's `max_retries=0` explicitly.** The SDK would otherwise silently retry twice, and you'd make up to 6 calls while thinking you made one. My retries all appear in the log |
+| **Retry only what can recover** | Timeouts, connection errors, **429** and **5xx**: up to 3 retries, waiting **1 s, 2 s, 4 s plus up to 0.25 s of jitter**. A `Retry-After` header (seconds *or* an HTTP date) wins over my guess. If it asks for more than 20 s, or the retries would push one request past 45 s, I give up instead of holding the connection. **400 / 401 / 403 are never retried**: a bad key is still bad in four seconds |
+| **What the caller gets** | 504 when the model was too slow · 503 with `Retry-After` when rate-limited · 502 when the provider failed or rejected our key · 422 when the answer failed validation twice |
+| **Cost log** | One JSON line per model call on stdout ([twelve-factor logs](https://12factor.net/logs)): prompt version, model, input and output tokens, duration in ms, whether it was a repair, attempt number, outcome |
+| **Kill switch** | `LLM_ENABLED=false` skips the model completely and returns a fixed, schema-valid fallback: `other` / `normal` / confidence **0.0** / *"Automatic triage is switched off right now; please sort this note by hand."* Confidence 0 means "nobody looked at this", never a pretend answer. Header `X-Triage-Source` says `model`, `stub` or `fallback` |
+
+**Checkpoints, run live** (four servers side by side, same note, logs counted):
+
+| Server | Response | `llm_call` log lines |
+|---|---|---|
+| normal | **200** from the model in 1.18 s | 1 (`ok`, 716 in / 153 out tokens, 1140 ms) |
+| `LLM_ENABLED=false` | **200** fallback in **0.014 s** | **0**. The model was never called |
+| wrong API key (`LLM_API_KEY` overridden) | **502** in 0.62 s: *"The model provider failed (HTTP 401 provider rejected our credentials)."* | **1**, `gave_up`. **No retries** |
+| `LLM_TIMEOUT_SECONDS=0.05` | **504** in 8.2 s: *"The model did not answer in time."* | 4: three `retry` lines waiting 1.08 s → 2.24 s → 4.04 s, then `gave_up` |
+
+One real cost line:
+
+```json
+{"event": "llm_call", "time": "2026-12-20T16:59:35Z", "prompt_version": "triage-v1", "model": "openai/gpt-oss-20b", "repair": false, "attempt": 1, "outcome": "ok", "duration_ms": 1140, "input_tokens": 716, "output_tokens": 153}
+```
+
+The retry policy is also unit-tested against a fake provider that throws the real `openai` error types: 400/401/403 make 1 call, 500 → timeout → 503 → success makes 4 calls with waits in [1, 1.25], [2, 2.25] and [4, 4.25] s, `Retry-After: 3` is obeyed, a past HTTP date means retry now, and `Retry-After: 3600` gives up at once with 503.
+
+
 
 
 ---
