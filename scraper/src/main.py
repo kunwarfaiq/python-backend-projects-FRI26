@@ -135,7 +135,7 @@ def main() -> None:
     options = args.parse_args()
 
     started_at, clock = utc_now(), time.monotonic()
-    fetcher = PoliteFetcher(CACHE_DIR)
+    fetcher = PoliteFetcher(CACHE_DIR, OUTPUT_DIR / "fetch-log.jsonl")
     failed: list[dict] = []
 
     pages, discovered, books = discover_books(fetcher, failed)

@@ -32,7 +32,8 @@ class CsvExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "books.csv"
             write_csv([book(description='Says "hi", twice')], path)
-            row = next(csv.DictReader(path.open(encoding="utf-8")))
+            with path.open(encoding="utf-8") as fh:
+                row = next(csv.DictReader(fh))
         self.assertEqual(row["in_stock"], "true")          # bool -> text
         self.assertEqual(row["price_gbp"], "12.5")         # number -> text
         self.assertEqual(row["description"], 'Says "hi", twice')  # quoted safely, survives the round trip

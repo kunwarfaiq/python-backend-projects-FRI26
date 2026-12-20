@@ -1,7 +1,7 @@
 {
-  "started_at": "2026-12-20T13:45:42Z",
-  "finished_at": "2026-12-20T13:45:45Z",
-  "duration_seconds": 2.83,
+  "started_at": "2026-12-20T14:02:20Z",
+  "finished_at": "2026-12-20T14:02:24Z",
+  "duration_seconds": 3.17,
   "catalogue_pages": 3,
   "book_urls": 61,
   "pages_fetched": 0,
@@ -16,5 +16,15 @@
       "stage": "detail",
       "reason": "HTTP 404"
     }
-  ]
+  ],
+  "changes_since_last_run": {
+    "first_run": false,
+    "new": 0,
+    "changed": 0,
+    "unchanged": 60,
+    "gone": 0,
+    "new_urls": [],
+    "changed_urls": [],
+    "gone_urls": []
+  }
 }
