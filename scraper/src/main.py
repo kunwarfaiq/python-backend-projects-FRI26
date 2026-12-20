@@ -4,9 +4,17 @@ Target: https://books.toscrape.com, a sandbox built for scraping practice
 (see "Target classification" in ../README.md). Scope: the first 3 catalogue pages.
 
 Run from the scraper/ folder:  python src/main.py
+
+One bad page never stops the run: it is logged, counted in output/run-report.json
+under failed_pages, and every other page is still processed.
+To see that happen, add a page that does not exist:
+    python src/main.py --extra-url https://books.toscrape.com/catalogue/no-such-book_0/index.html
 """
 
+import argparse
 import json
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -27,7 +35,16 @@ def log(label: str, message: str) -> None:
     print(f"{label:<10} {message}")
 
 
-def discover_books(fetcher: PoliteFetcher) -> tuple[int, int, dict[str, str]]:
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def failure(url: str, stage: str, reason: str) -> dict:
+    log("FAILED", f"{url}: {reason}")
+    return {"url": url, "stage": stage, "reason": reason}
+
+
+def discover_books(fetcher: PoliteFetcher, failed: list[dict]) -> tuple[int, int, dict[str, str]]:
     """Follow the catalogue's own "next" links for MAX_CATALOGUE_PAGES pages.
 
     Returns (catalogue pages read, links discovered, {book_url: catalogue page it was found on}).
@@ -41,8 +58,8 @@ def discover_books(fetcher: PoliteFetcher) -> tuple[int, int, dict[str, str]]:
         try:
             page = fetcher.get(page_url)
         except FetchError as exc:
-            log("FAILED", str(exc))
-            break
+            failed.append(failure(page_url, "catalogue", exc.reason))
+            break  # without this page we do not know the next one, so stop discovering
         pages += 1
         book_urls, next_url = parse_catalogue(page.html, page_url)
         log("CACHE HIT" if page.from_cache else "FETCH", f"{len(page.html):>7,} bytes  {page_url}  ({len(book_urls)} books)")
@@ -53,17 +70,25 @@ def discover_books(fetcher: PoliteFetcher) -> tuple[int, int, dict[str, str]]:
     return pages, discovered, books
 
 
-def extract_books(fetcher: PoliteFetcher, books: dict[str, str]) -> list[dict]:
-    """Visit every discovered detail page and pull out the raw record (still text, not yet validated)."""
+def extract_books(fetcher: PoliteFetcher, books: dict[str, str], failed: list[dict]) -> list[dict]:
+    """Visit every discovered detail page and pull out the raw record (still text, not yet validated).
+
+    Each page is handled on its own: a page that cannot be fetched or parsed goes into
+    `failed` and the loop moves on to the next book.
+    """
     records = []
     for product_url, source_page in books.items():
         try:
             page = fetcher.get(product_url)
         except FetchError as exc:
-            log("FAILED", str(exc))
+            failed.append(failure(product_url, "detail", exc.reason))
             continue
         log("CACHE HIT" if page.from_cache else "FETCH", f"{len(page.html):>7,} bytes  {product_url}")
-        fields = parse_book(page.html)
+        try:
+            fields = parse_book(page.html)
+        except Exception as exc:  # a page with a layout we did not expect
+            failed.append(failure(product_url, "parse", f"{exc.__class__.__name__}: {exc}"))
+            continue
         records.append({
             "title": fields["title"],
             "product_url": product_url,
@@ -103,18 +128,43 @@ def write_json(path: Path, data) -> None:
 
 
 def main() -> None:
+    args = argparse.ArgumentParser(description="Scrape the first 3 catalogue pages of books.toscrape.com.")
+    args.add_argument("--extra-url", action="append", default=[], metavar="URL",
+                      help="also visit this book URL (used to test failure handling)")
+    options = args.parse_args()
+
+    started_at, clock = utc_now(), time.monotonic()
     fetcher = PoliteFetcher(CACHE_DIR)
-    pages, discovered, books = discover_books(fetcher)
+    failed: list[dict] = []
+
+    pages, discovered, books = discover_books(fetcher, failed)
+    for url in options.extra_url:
+        books.setdefault(canonical_url(url), "--extra-url")
     print(f"catalogue_pages={pages} discovered={discovered} unique_urls={len(books)}")
 
-    records = extract_books(fetcher, books)
+    records = extract_books(fetcher, books, failed)
     print(f"detail_pages={len(records)}")
 
     valid, errors = validate(records)
     write_json(OUTPUT_DIR / "books.json", valid)
     write_json(OUTPUT_DIR / "errors.json", errors)
-    print(f"valid={len(valid)} invalid={len(errors)}  -> output/books.json, output/errors.json")
-    print(f"pages_fetched={fetcher.pages_fetched} cache_hits={fetcher.cache_hits}")
+
+    report = {
+        "started_at": started_at,
+        "finished_at": utc_now(),
+        "duration_seconds": round(time.monotonic() - clock, 2),
+        "catalogue_pages": pages,
+        "book_urls": len(books),
+        "pages_fetched": fetcher.pages_fetched,
+        "cache_hits": fetcher.cache_hits,
+        "retries": fetcher.retries,
+        "valid_records": len(valid),
+        "invalid_records": len(errors),
+        "failed_pages": len(failed),
+        "failures": failed,
+    }
+    write_json(OUTPUT_DIR / "run-report.json", report)
+    print(json.dumps({k: v for k, v in report.items() if k != "failures"}))
 
 
 if __name__ == "__main__":
