@@ -2,9 +2,12 @@
 
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Iterator
 
-DB_FILE = "tasks.db"
+# tasks.db lives next to this file, no matter which directory the server is started from.
+# It is created automatically on first run and is git-ignored, so every clone starts fresh.
+DB_FILE = Path(__file__).resolve().parent / "tasks.db"
 
 SEED_TASKS = [
     {"title": "Buy groceries", "done": False},

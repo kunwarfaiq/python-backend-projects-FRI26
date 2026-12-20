@@ -1,18 +1,21 @@
 # Task API
 
-A lightweight in-memory CRUD to-do service built with **FastAPI**.
+A lightweight CRUD to-do service built with **FastAPI** and stored in **SQLite**.
+Tasks live in a file called `tasks.db`, so your data **survives a server restart**.
 
 ---
 
 ## Quick Start
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (once)
 pip install -r requirements.txt
 
-# 2. Run the server
+# 2. Start the project: this is the one command you need
 uvicorn main:app --reload
 ```
+
+On first start the app creates `tasks.db`, creates the `tasks` table, and seeds three example tasks. You don't need any manual database setup.
 
 The API is now live at **http://localhost:8000**.  
 Interactive Swagger docs are at **http://localhost:8000/docs**.
@@ -77,14 +80,49 @@ HTTP/1.1 404 Not Found
 - Python 3.10+
 - FastAPI
 - Uvicorn
+- SQLite (Python built-in `sqlite3`)
 
 ---
 
-## Note on Data Storage
+## Data Storage: SQLite
 
-The data for this API is stored entirely in memory (a Python list). This means that whenever the server restarts (e.g., when you stop the uvicorn process or it reloads due to code changes), all tasks you have created, updated, or deleted will be lost, and the state will revert back to the initial seed tasks.
+### Why SQLite?
 
-This motivates the need for a database (like SQLite, PostgreSQL, etc.) or a file-based storage mechanism in a real-world application to ensure data persistence across server restarts.
+- **Single file.** The whole database is `tasks.db`. There is no database server to install, run, or configure.
+- **Zero setup.** Python ships with `sqlite3` in the standard library, so there's nothing extra to `pip install`.
+- **Survives restarts.** In Assignment 1 the tasks lived in a Python list and were lost every time the server restarted. Now each task is a row on disk, so it's still there after a restart.
+- **Real SQL.** I can open the same file in DB Browser for SQLite and query it by hand while the API is running.
+
+### Where the database lives
+
+- `tasks.db` is created **automatically** in the project folder (next to `db.py`) the first time the app starts.
+- It is listed in **`.gitignore`**, so it's never committed and every fresh clone starts with a clean database.
+- To start over, stop the server, delete `tasks.db`, and start the server again. You get a new file with the three seed tasks.
+
+### Schema
+
+```sql
+CREATE TABLE IF NOT EXISTS tasks (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,  -- the database hands out ids
+    title TEXT    NOT NULL,
+    done  INTEGER NOT NULL DEFAULT 0          -- boolean stored as 0 / 1
+);
+```
+
+The three seed tasks are inserted **only when the table is empty** (the app runs `SELECT COUNT(*)` first), so restarting never duplicates them.
+
+### How the code is split
+
+| File | Responsibility |
+|------|----------------|
+| `main.py` | HTTP layer: routes, validation, status codes. These are the same endpoints and responses as Assignment 1. |
+| `db.py` | Storage layer: every SQL query lives here, and each one uses `?` placeholders (parameterized queries). |
+
+Only `db.py` (the storage layer) changed when moving from memory to SQLite. Clients send the same requests and get the same responses as before.
+
+### DB Browser for SQLite
+
+![tasks.db open in DB Browser for SQLite](docs/db-browser.png)
 
 ---
 
