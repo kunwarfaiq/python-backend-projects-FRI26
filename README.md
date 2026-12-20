@@ -1,3 +1,14 @@
+# Python backend projects (FRI26)
+
+Production-style Python backend projects from the FlyRank internship (Backend Track), each built by hand, then hardened and checked with tests and measured checkpoints.
+
+| Project | Folder | Assignments | Submitted version |
+|---------|--------|-------------|-------------------|
+| **Task API**: FastAPI CRUD, storage moved memory → SQLite → Postgres in Docker, plus Supabase auth | repo root (this README) | A1–A4 | tags [`a2`](../../tree/a2), [`a3`](../../tree/a3), [`a4`](../../tree/a4) |
+| **The polite scraper**: fetch → extract → normalize → validate → store → report | [`scraper/`](scraper/) | A9 | — |
+
+---
+
 # Task API
 
 A CRUD to-do API built with **FastAPI**. It stores tasks in **PostgreSQL**, and the API and the database each run in their own **Docker** container. One command starts the whole stack.
@@ -20,8 +31,8 @@ The storage has moved three times while the API stayed the same:
 You need **Docker** with **Docker Compose**, for example Docker Engine in WSL2 Ubuntu or Docker Desktop.
 
 ```bash
-git clone https://github.com/kunwarfaiq/crud-api.git
-cd crud-api
+git clone https://github.com/kunwarfaiq/python-backend-projects-FRI26.git
+cd python-backend-projects-FRI26
 cp .env.example .env        # then set your own Postgres password and Supabase URL + key in .env
 docker compose up
 ```
