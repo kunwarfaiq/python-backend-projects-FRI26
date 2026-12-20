@@ -1,6 +1,8 @@
 """Task API – a simple CRUD to-do service built with FastAPI, backed by SQLite."""
 
-from fastapi import FastAPI, Request
+from typing import Literal
+
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 
@@ -79,17 +81,15 @@ def health():
 def list_tasks(
     done: bool | None = None,
     search: str | None = None,
-    limit: int = 100,
-    offset: int = 0
+    sort: Literal["id", "title"] = "id",
+    limit: int = Query(100, ge=0),
+    offset: int = Query(0, ge=0),
 ):
-    """Return every task in the store, with optional filtering and pagination."""
-    result = db.get_all_tasks()
-    if done is not None:
-        result = [t for t in result if t["done"] == done]
-    if search:
-        search_lower = search.lower()
-        result = [t for t in result if search_lower in t["title"].lower()]
-    return result[offset:offset + limit]
+    """Return tasks, optionally filtered (?done=, ?search=), sorted (?sort=title) and paged.
+
+    All filtering happens in SQL (WHERE / LIKE / ORDER BY / LIMIT), not in Python.
+    """
+    return db.get_all_tasks(done=done, search=search, sort=sort, limit=limit, offset=offset)
 
 
 @app.get(
@@ -99,11 +99,8 @@ def list_tasks(
     responses={200: {"description": "Task statistics object"}},
 )
 def get_stats():
-    """Return task statistics."""
-    all_tasks = db.get_all_tasks()
-    total = len(all_tasks)
-    done_count = sum(1 for t in all_tasks if t["done"])
-    return {"total": total, "done": done_count, "open": total - done_count}
+    """Return task statistics, computed with SELECT COUNT(*) in SQL."""
+    return db.get_stats()
 
 
 @app.post(

@@ -33,10 +33,9 @@ def get_connection() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """Initialize SQLite database: create table and seed if empty."""
+    """Initialize SQLite database: create table + index, and seed if empty."""
     with get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,14 +44,28 @@ def init_db() -> None:
             )
             """
         )
-        cursor.execute("SELECT COUNT(*) FROM tasks")
-        count = cursor.fetchone()[0]
+        # Index on the column the ?done= filter and /stats query, so SQLite can
+        # jump straight to matching rows instead of scanning the whole table.
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done)")
+
+    # Seed inside one explicit transaction: either all three tasks go in, or none.
+    # A crash half-way can never leave 1 or 2 seed rows behind (which would then
+    # also block the seed forever, because the table would no longer be empty).
+    conn = sqlite3.connect(DB_FILE, isolation_level=None)  # manual transaction control
+    try:
+        conn.execute("BEGIN IMMEDIATE")  # take the write lock before counting
+        count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         if count == 0:
-            cursor.executemany(
+            conn.executemany(
                 "INSERT INTO tasks (title, done) VALUES (?, ?)",
                 [(t["title"], 1 if t["done"] else 0) for t in SEED_TASKS],
             )
-            conn.commit()
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -60,11 +73,48 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
 
 
-def get_all_tasks() -> list[dict[str, Any]]:
-    """Return all tasks from database with boolean done field."""
+# Column names can't be "?" parameters, so ORDER BY is chosen from a fixed whitelist.
+SORT_COLUMNS = {"id": "id", "title": "title COLLATE NOCASE"}
+
+
+def get_all_tasks(
+    done: bool | None = None,
+    search: str | None = None,
+    sort: str = "id",
+    limit: int = -1,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Return tasks, with filtering, sorting and paging done by SQL (not Python loops)."""
+    sql = "SELECT * FROM tasks"
+    where: list[str] = []
+    params: list[Any] = []
+
+    if done is not None:
+        where.append("done = ?")
+        params.append(1 if done else 0)
+    if search:
+        # Escape LIKE wildcards so a search for "50%" matches the literal text.
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("title LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += f" ORDER BY {SORT_COLUMNS[sort]} LIMIT ? OFFSET ?"
+    params += [limit, offset]
+
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM tasks").fetchall()
+        rows = conn.execute(sql, params).fetchall()
         return [_row_to_dict(row) for row in rows]
+
+
+def get_stats() -> dict[str, int]:
+    """Count tasks with SQL instead of counting in Python."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done FROM tasks"
+        ).fetchone()
+        return {"total": row["total"], "done": row["done"], "open": row["total"] - row["done"]}
 
 
 def get_task(task_id: int) -> dict[str, Any] | None:
