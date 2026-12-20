@@ -85,3 +85,21 @@ HTTP/1.1 404 Not Found
 The data for this API is stored entirely in memory (a Python list). This means that whenever the server restarts (e.g., when you stop the uvicorn process or it reloads due to code changes), all tasks you have created, updated, or deleted will be lost, and the state will revert back to the initial seed tasks.
 
 This motivates the need for a database (like SQLite, PostgreSQL, etc.) or a file-based storage mechanism in a real-world application to ensure data persistence across server restarts.
+
+---
+
+## Stage 4 — SQL by hand
+
+With the server running, I opened `tasks.db` directly and ran these queries in the "Execute SQL" tab (the same queries are reproducible with Python's built-in `sqlite3`):
+
+| Query | What came back |
+|-------|----------------|
+| `SELECT * FROM tasks;` | All 4 rows: `(1, 'Buy groceries', 0)`, `(2, 'Read a book', 1)`, `(3, 'Walk the dog', 0)`, `(4, 'Buy milk', 0)` |
+| `SELECT * FROM tasks WHERE done = 1;` | Only `(2, 'Read a book', 1)` |
+| `SELECT COUNT(*) FROM tasks;` | `4` |
+| `UPDATE tasks SET done = 1;` | 4 rows affected → `GET /tasks` immediately showed every task with `"done": true` |
+| `DELETE FROM tasks WHERE done = 1;` | 4 rows affected → `GET /tasks` immediately returned `[]` |
+
+**Example query:** `SELECT * FROM tasks WHERE done = 1;` returned only the one completed task, `Read a book`. The `done` column stores booleans as `0`/`1`, and the API turns them back into `false`/`true`.
+
+**What I noticed:** I never restarted the server. Each change I made by hand showed up in the next API call, because the API and the SQL tool read the **same file**. Nothing needs syncing, because there is only one source of truth. (Afterwards I called `POST /reset` to restore the three seed tasks.)
