@@ -57,6 +57,8 @@ def init_db() -> None:
             )
             """
         )
+        # Index the column GET /tasks?done= and /stats filter on (see README: EXPLAIN ANALYZE).
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done)")
         # Lock the table before counting, so two app instances starting at the
         # same moment can't both see "0 rows" and seed twice.
         conn.execute("LOCK TABLE tasks IN SHARE ROW EXCLUSIVE MODE")

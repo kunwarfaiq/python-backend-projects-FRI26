@@ -169,6 +169,31 @@ The `api` service in `compose.yaml` has a Docker healthcheck that calls this end
 
 **What a load balancer does with it:** it calls `/health` on every app instance every few seconds and stops sending user traffic to any instance that returns an error. Users never reach an instance that can't talk to its database.
 
+### Index on `done`, with `EXPLAIN ANALYZE`
+
+`GET /tasks?done=true` filters on `done`, so the app creates:
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done);
+```
+
+With only 3 rows, Postgres reads the whole table no matter what. So I measured on a throwaway database with the same table filled with **200,000 tasks (1% done)**:
+
+```
+===== BEFORE index =====
+ Seq Scan on tasks  (cost=0.00..3178.00 rows=1967 width=16) (actual time=0.021..15.266 rows=2000 loops=1)
+   Filter: done
+   Rows Removed by Filter: 198000
+ Execution Time: 15.368 ms
+
+===== AFTER index =====
+ Index Scan using idx_tasks_done on tasks  (cost=0.29..221.64 rows=2007 width=16) (actual time=0.068..1.175 rows=2000 loops=1)
+   Index Cond: (done = true)
+ Execution Time: 1.291 ms
+```
+
+**About 12× faster.** Before the index, Postgres read all 200,000 rows and threw away 198,000 of them (`Seq Scan`). With the index, it jumps straight to the 2,000 matching rows (`Index Scan`). The index only helps because done tasks are rare here. If half the rows matched, reading the whole table would be just as fast.
+
 ---
 
 ## Tech Stack
