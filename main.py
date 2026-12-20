@@ -1,4 +1,4 @@
-"""Task API – a simple in-memory CRUD to-do service built with FastAPI."""
+"""Task API – a simple CRUD to-do service built with FastAPI, backed by SQLite."""
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -11,7 +11,7 @@ db.init_db()
 
 app = FastAPI(
     title="Task API",
-    description="A lightweight in-memory CRUD to-do service.",
+    description="A lightweight CRUD to-do service backed by SQLite (tasks.db).",
     version="1.0",
 )
 
@@ -26,12 +26,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         f"{'.'.join(str(l) for l in e['loc'])}: {e['msg']}" for e in exc.errors()
     )
     return JSONResponse(status_code=400, content={"error": messages})
-
-
-# ---------------------------------------------------------------------------
-# In-memory task store (will be phased out stage by stage)
-# ---------------------------------------------------------------------------
-tasks: list[dict] = []
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +73,7 @@ def health():
 @app.get(
     "/tasks",
     summary="List all tasks",
-    description="Return every task currently stored in memory.",
+    description="Return every task stored in the SQLite database.",
     responses={200: {"description": "A JSON array of task objects"}},
 )
 def list_tasks(
@@ -106,8 +100,9 @@ def list_tasks(
 )
 def get_stats():
     """Return task statistics."""
-    total = len(tasks)
-    done_count = sum(1 for t in tasks if t["done"])
+    all_tasks = db.get_all_tasks()
+    total = len(all_tasks)
+    done_count = sum(1 for t in all_tasks if t["done"])
     return {"total": total, "done": done_count, "open": total - done_count}
 
 
@@ -212,6 +207,10 @@ async def update_task(task_id: int, request: Request):
             content={"error": f"Unknown fields: {', '.join(sorted(unknown))}"},
         )
 
+    # Start from the stored values so a partial body (only title, or only done) works
+    new_title = task["title"]
+    new_done = task["done"]
+
     if "title" in body:
         title = body["title"]
         if not isinstance(title, str) or not title.strip():
@@ -219,7 +218,7 @@ async def update_task(task_id: int, request: Request):
                 status_code=400,
                 content={"error": "Field 'title' must be a non-empty string"},
             )
-        task["title"] = title.strip()
+        new_title = title.strip()
 
     if "done" in body:
         done = body["done"]
@@ -228,9 +227,15 @@ async def update_task(task_id: int, request: Request):
                 status_code=400,
                 content={"error": "Field 'done' must be a boolean"},
             )
-        task["done"] = done
+        new_done = done
 
-    return task
+    updated = db.update_task(task_id, new_title, new_done)
+    if updated is None:  # row vanished between the lookup and the update
+        return JSONResponse(
+            status_code=404,
+            content={"error": f"Task {task_id} not found"},
+        )
+    return updated
 
 
 @app.delete(
@@ -242,11 +247,9 @@ async def update_task(task_id: int, request: Request):
 )
 def delete_task(task_id: int):
     """Delete a task by id. Returns 204 with no body."""
-    task = _find_task(task_id)
-    if task is None:
+    if not db.delete_task(task_id):
         return JSONResponse(
             status_code=404,
             content={"error": f"Task {task_id} not found"},
         )
-    tasks.remove(task)
     return Response(status_code=204)

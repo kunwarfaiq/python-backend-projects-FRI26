@@ -82,6 +82,25 @@ def create_task(title: str) -> dict[str, Any]:
         return {"id": cursor.lastrowid, "title": title, "done": False}
 
 
+def update_task(task_id: int, title: str, done: bool) -> dict[str, Any] | None:
+    """Overwrite title/done for a task. Returns the updated task, or None if missing."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
+            (title, 1 if done else 0, task_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        return {"id": task_id, "title": title, "done": done}
+
+
+def delete_task(task_id: int) -> bool:
+    """Delete a task by id. Returns True if a row was deleted."""
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        return cursor.rowcount > 0
+
+
 def reset_to_seed() -> None:
     """Restore table to seed tasks."""
     with get_connection() as conn:
