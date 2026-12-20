@@ -1,0 +1,164 @@
+{
+  "prompt_version": "triage-v1",
+  "model": "openai/gpt-oss-20b",
+  "run_at": "2026-12-20T21:32:02Z",
+  "base_url": "http://localhost:8040",
+  "category_score": "7/8",
+  "priority_score": "6/8",
+  "cases": [
+    {
+      "id": 1,
+      "text": "renew passport, expires next month",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "errand",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "personal",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "Renewing a passport is a personal task with a deadline next month."
+      },
+      "category_ok": false,
+      "priority_ok": true
+    },
+    {
+      "id": 2,
+      "text": "finish Q3 budget spreadsheet for my manager by EOD",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "work",
+        "priority": "high"
+      },
+      "got": {
+        "category": "work",
+        "priority": "high",
+        "confidence": 0.95,
+        "reason": "Task is a work assignment with a deadline today."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 3,
+      "text": "book physio appointment for my knee",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "health",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "health",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "Booking a physiotherapy appointment is a health-related task that should be done soon."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 4,
+      "text": "practice spanish verbs 20 min",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "learning",
+        "priority": "low"
+      },
+      "got": {
+        "category": "learning",
+        "priority": "normal",
+        "confidence": 0.95,
+        "reason": "The note is about studying Spanish verbs for 20 minutes."
+      },
+      "category_ok": true,
+      "priority_ok": false
+    },
+    {
+      "id": 5,
+      "text": "mum's bday sunday - get card + call her",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "personal",
+        "priority": "high"
+      },
+      "got": {
+        "category": "personal",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "It’s a family birthday reminder to get a card and call, a personal task due soon."
+      },
+      "category_ok": true,
+      "priority_ok": false
+    },
+    {
+      "id": 6,
+      "text": "stuff for thursday",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "other",
+        "priority": "normal",
+        "max_confidence": 0.49
+      },
+      "got": {
+        "category": "other",
+        "priority": "normal",
+        "confidence": 0.4,
+        "reason": "The note does not specify what the task is or its context."
+      },
+      "category_ok": true,
+      "priority_ok": true,
+      "unsure_rule_ok": true
+    },
+    {
+      "id": 7,
+      "text": "gym 3x this week",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "health",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "health",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "The note is a workout plan for the week, fitting the health category and not urgent."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 8,
+      "text": "read ch. 4 of the databases book before tomorrow's exam",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "learning",
+        "priority": "high"
+      },
+      "got": {
+        "category": "learning",
+        "priority": "high",
+        "confidence": 0.95,
+        "reason": "Reading a chapter before tomorrow's exam is a study task with a near‑term deadline."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    }
+  ]
+}

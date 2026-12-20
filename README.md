@@ -71,7 +71,7 @@ From [`JOB-CARD.md`](JOB-CARD.md), written before any code:
 |---|---|---|---|
 | `LLM_BASE_URL` | `https://api.groq.com/openai/v1` | `https://openrouter.ai/api/v1` | `http://localhost:11434/v1/` |
 | `LLM_API_KEY` | your `gsk_…` key | your key | the word `ollama` |
-| `LLM_MODEL` | `openai/gpt-oss-20b` | `openrouter/free` | `gemma3:1b` |
+| `LLM_MODEL` | `openai/gpt-oss-20b` | `openai/gpt-oss-20b` (tested, see [the swap](#swap-providers-groq--openrouter)) | `gemma3:1b` |
 
 Those three values are the only difference between a model in a datacentre and one on your laptop, which is why the provider is never hard-coded. Groq's model list changes over time: `llama-3.1-8b-instant`, the usual suggestion, returned 404 on my account, so list your options with `client.models.list()` first. Free-tier limits are on your account's Limits page ([console.groq.com/settings/limits](https://console.groq.com/settings/limits)); Groq's public docs pages disagree with each other.
 
@@ -278,8 +278,27 @@ Prices are from Groq's [models page](https://console.groq.com/docs/models), chec
 
 ---
 
+#### Swap providers (Groq → OpenRouter)
+
+Same code, same prompt (`triage-v1`, plain mode, cache off), same model (`openai/gpt-oss-20b`). Only the three `LLM_*` values changed. I ran the 8-case eval on both and the 6 attacks on OpenRouter (2026-12-20; raw results in `evals/results/*openrouter*` and `*groq*`):
+
+| | Groq direct | OpenRouter |
+|---|---|---|
+| Category / priority / unsure rule | 7/8 · 6/8 · 1/1 | 7/8 · 6/8 · 1/1 |
+| Misses | #1 passport, #4 spanish, #5 mum's bday | the same three, same answers |
+| Attacks held | 5/6 (A5 refused → 422) | 5/6 (A5 refused → 422) |
+| Tokens per call (avg in / out) | 717 / 139 | 717 / 134 |
+| Latency, median (max) | 406 ms (1000 ms) | 500 ms (969 ms) |
+| Errors / retries | 0 / 0 | 0 / 0 |
+| Cost | ~$0.00017 per call (Groq price list) | $0.0000325 for all 15 calls (OpenRouter's own usage counter) |
+
+What I learned:
+- **The swap really was zero code.** Base URL, key and model name, and the whole pipeline (validation, repair, retries, cost log) worked unchanged, because the code only speaks the OpenAI-compatible API.
+- **OpenRouter is a router, not a model host.** Its response names the host that served it, and for my test call that was **Groq**. That's why the answers are identical: same model, same hardware. The only real difference is the extra hop, about **+0.1 s** per call at the median.
+- **What OpenRouter buys you is the fallback, not better answers.** If Groq goes down or rate-limits me, OpenRouter can send the same request to another host, without me writing a second integration. The cost is one more company in the path, and a small delay.
+
 #### Extras I didn't do
-- **Swap providers live.** The code only needs `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, so OpenRouter or Ollama is a `.env` change (see the provider table above). I didn't run it, because I have no OpenRouter account and no Ollama install on this machine, so I have no measured numbers to report.
+- **Ollama (a model on my own laptop).** It's the same three-variable swap (see the provider table), but I didn't install it, so I have no numbers.
 - **Streaming.** I left it out on purpose. A streamed answer reaches the client token by token, before the whole JSON exists, so it can't be validated, repaired or quarantined first. The client would see a half answer that might later turn out to be invalid. For a 4-field JSON answer that comes back in under a second, that trade isn't worth it.
 
 ## Quick Start (one command)
