@@ -1,14 +1,24 @@
 {
-  "started_at": "2026-12-20T13:46:01Z",
-  "finished_at": "2026-12-20T13:47:01Z",
-  "duration_seconds": 60.0,
+  "started_at": "2026-12-20T14:00:53Z",
+  "finished_at": "2026-12-20T14:00:55Z",
+  "duration_seconds": 1.59,
   "catalogue_pages": 3,
   "book_urls": 60,
-  "pages_fetched": 63,
-  "cache_hits": 0,
+  "pages_fetched": 0,
+  "cache_hits": 63,
   "retries": 0,
   "valid_records": 60,
   "invalid_records": 0,
   "failed_pages": 0,
-  "failures": []
+  "failures": [],
+  "changes_since_last_run": {
+    "first_run": false,
+    "new": 0,
+    "changed": 0,
+    "unchanged": 60,
+    "gone": 0,
+    "new_urls": [],
+    "changed_urls": [],
+    "gone_urls": []
+  }
 }

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from exports import detect_changes, write_csv
 from fetcher import FetchError, PoliteFetcher
 from models import Book, canonical_url
 from parser import parse_book, parse_catalogue
@@ -148,6 +149,8 @@ def main() -> None:
     valid, errors = validate(records)
     write_json(OUTPUT_DIR / "books.json", valid)
     write_json(OUTPUT_DIR / "errors.json", errors)
+    write_csv(valid, OUTPUT_DIR / "books.csv")
+    changes = detect_changes(valid, OUTPUT_DIR / "state.json")
 
     report = {
         "started_at": started_at,
@@ -162,9 +165,11 @@ def main() -> None:
         "invalid_records": len(errors),
         "failed_pages": len(failed),
         "failures": failed,
+        "changes_since_last_run": changes,
     }
     write_json(OUTPUT_DIR / "run-report.json", report)
-    print(json.dumps({k: v for k, v in report.items() if k != "failures"}))
+    print(json.dumps({k: v for k, v in report.items() if k not in ("failures", "changes_since_last_run")}))
+    print("changes: " + " ".join(f"{k}={changes[k]}" for k in ("new", "changed", "unchanged", "gone")))
 
 
 if __name__ == "__main__":
