@@ -4,7 +4,7 @@ Production-style Python backend projects from the FlyRank internship (Backend Tr
 
 | Project | Folder | Assignments | Submitted version |
 |---------|--------|-------------|-------------------|
-| **Task API**: FastAPI CRUD, storage moved memory → SQLite → Postgres in Docker, plus Supabase auth | repo root (this README) | A1–A4 | tags [`a2`](../../tree/a2), [`a3`](../../tree/a3), [`a4`](../../tree/a4) |
+| **Task API**: FastAPI CRUD, storage moved memory → SQLite → Postgres in Docker, Supabase auth, plus an LLM triage endpoint | repo root (this README) | A1–A4, A17 | tags [`a2`](../../tree/a2), [`a3`](../../tree/a3), [`a4`](../../tree/a4) |
 | **The polite scraper**: fetch → extract → normalize → validate → store → report | [`scraper/`](scraper/) | A9 | tag [`a9`](../../tree/a9) |
 
 ---
@@ -23,6 +23,18 @@ The storage has moved three times while the API stayed the same:
 | A2 | a `tasks.db` file | SQLite (see git tag [`a2`](../../tree/a2)) |
 | A3 | rows in Postgres | a database server in a container (see git tag [`a3`](../../tree/a3)) |
 | **A4 (now)** | rows in Postgres + **Supabase Auth** for users | the same stack, plus Supabase as Identity Provider |
+
+**A17 puts an LLM behind the API.** `POST /tasks/triage` takes a messy to-do note and returns a category and priority from fixed lists, checked against a schema. The job card is in [`JOB-CARD.md`](JOB-CARD.md), and the full write-up is in [LLM triage (A17)](#llm-triage-a17).
+
+---
+
+## LLM triage (A17)
+
+> Work in progress: this section grows stage by stage.
+
+**Provider:** Groq (free tier, no card), model `openai/gpt-oss-20b`, through the standard `openai` Python client. Three environment variables are the only difference between a model in a datacentre and one on your laptop: `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`. Point them at Groq, OpenRouter or a local Ollama and not one line of code changes. That's why the provider is never hard-coded.
+
+Smoke test (prints `ready`): `python llm/hello.py`
 
 ---
 
