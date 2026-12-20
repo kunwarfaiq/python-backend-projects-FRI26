@@ -1,6 +1,6 @@
 # ai-version/ (quarantine)
 
-AI-generated versions for the Stage 6 "AI rematch" of A2 and A3. **None of this is the submission**: the hand-built app lives in the repo root. Results and the full write-up are in the main README, in the section "Stage 6: AI vs me".
+AI-generated versions for the "AI rematch" of A2 and A3 (Stage 6) and A4 (Stage 7). **None of this is the submission**: the hand-built app lives in the repo root. Results and the full write-up are in the main README, in the section "AI vs me".
 
 | Folder | What |
 |--------|------|
@@ -9,6 +9,10 @@ AI-generated versions for the Stage 6 "AI rematch" of A2 and A3. **None of this 
 | `a2-sqlite/prompt-v2.md`, `v2/` | A2 round 2: improved prompt and regenerated code (12/12) |
 | `a3-postgres/prompt-v1.md`, `v1/` | A3 round 1 (crashes on first `up`, secret baked into image, 7/12) |
 | `a3-postgres/prompt-v2.md`, `v2/` | A3 round 2 (starts first time, 12/12, no secret in image) |
+| `check_auth.py` | Fires the A4 auth checkpoints (14 rules, two fresh users): `python check_auth.py http://localhost:8000` |
+| `a4-auth/prompt-v1.md`, `v1/` | A4 round 1 (6/14, logout signs out the wrong user, 403 instead of 401) |
+| `a4-auth/prompt-v2.md`, `v2/` | A4 round 2 (14/14) |
 
 Run an A2 version: `cd ai-version/a2-sqlite/v2 && uvicorn main:app --port 8771`
 Run an A3 version: `cd ai-version/a3-postgres/v2 && cp .env.example .env && docker compose -p aiv2 up` (stop the main stack first, since both use ports 8000).
+Run an A4 version (from the repo root, so it finds `.env`): `uvicorn main:app --app-dir ai-version/a4-auth/v2 --port 8772`

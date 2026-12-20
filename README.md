@@ -402,9 +402,9 @@ That's **50% smaller**. Most of the saving came from the smaller **alpine** base
 
 ---
 
-## Stage 6: AI vs me
+## AI vs me (A2 Stage 6, A3 Stage 6, A4 Stage 7)
 
-For both storage migrations, I wrote a prompt from memory, had an AI generate the code **in quarantine** in [`ai-version/`](ai-version/), ran my own checkpoints against it, diffed it against my code, then improved the prompt and regenerated once. My hand-built code in the repo root is the submission and was never touched.
+For both storage migrations and for auth, I wrote a prompt from memory, had an AI generate the code **in quarantine** in [`ai-version/`](ai-version/), ran my own checkpoints against it, diffed it against my code, then improved the prompt and regenerated once. My hand-built code in the repo root is the submission and was never touched.
 
 To compare fairly, I wrote [`ai-version/check_contract.py`](ai-version/check_contract.py), which fires the 12 A1 contract rules (status codes and `{"error": ...}` bodies) at any running version. **My API passes 12/12.**
 
@@ -414,6 +414,7 @@ To compare fairly, I wrote [`ai-version/check_contract.py`](ai-version/check_con
 |---|---|---|
 | **A2: memory → SQLite** | 7/12 contract. Seed-once and persistence OK. `tasks.db` lands in whatever folder you start from | **12/12**. `tasks.db` stays next to `main.py` |
 | **A3: Postgres + Docker** | **Crashed on the first `docker compose up`**. 7/12 contract. **`.env` password baked into the image** | Starts first time. **12/12**. No secret in the image. Password in one place |
+| **A4: Supabase auth** | 6/14 auth rules. **Logout signed out the wrong user.** 403 instead of 401 for a missing token | **14/14**. Logout ends the caller's session. Strict `Bearer` parsing |
 
 ### A2 rematch (memory → SQLite)
 
@@ -483,9 +484,50 @@ To compare fairly, I wrote [`ai-version/check_contract.py`](ai-version/check_con
 
 **Round 2** ([prompt-v2.md](ai-version/a3-postgres/prompt-v2.md)): **Adding the healthcheck rule, `.dockerignore` with explicit `COPY`, a single-source password and the full HTTP contract made it start first time with 12/12 and no secret in the image. It's still 233 MB, because I never asked for a slim image.**
 
+### A4 rematch (Supabase auth)
+
+The auth checker, [`ai-version/check_auth.py`](ai-version/check_auth.py), fires my Stage 3 and Stage 4 checkpoints plus the assignment's three review questions at a running server: 14 rules, using two fresh users. **My API passes 14/14.**
+
+<details>
+<summary><b>My prompt, round 1</b> (<a href="ai-version/a4-auth/prompt-v1.md">prompt-v1.md</a>)</summary>
+
+> Build a secure FastAPI (Python) API that uses Supabase Auth as the identity provider, with the `supabase` Python SDK. Read SUPABASE_URL and SUPABASE_KEY (the anon key) from a .env file.
+>
+> Routes:
+> - POST /auth/signup: body {email, password}; missing fields -> 400; success -> 201 with the user.
+> - POST /auth/login: body {email, password}; missing fields -> 400; wrong credentials -> 401 {"error": "Invalid login credentials"}; success -> 200 with access_token and refresh_token.
+> - POST /auth/logout: protected; signs the user out; returns 204.
+> - GET /protected/profile: protected; returns the user's id, email and created_at.
+> - GET /public/info: no auth; returns {"message": "Welcome stranger! This info is public."}.
+>
+> Protected routes read the JWT from the "Authorization: Bearer <token>" header and verify it with Supabase (auth.get_user). Missing token -> 401 {"error": "Access token required"}; invalid or expired token -> 401 {"error": "Invalid or expired token"}. Put the token check in a reusable dependency so it can protect any route.
+>
+> Make Swagger UI at /docs show the Authorize padlock (HTTP bearer) on the protected routes.
+</details>
+
+**The assignment's three questions, answered from the measurements:**
+
+**1. How did it handle token extraction?** Correctly, but with the wrong status code. It used FastAPI's `HTTPBearer()`, which does parse the `Bearer ` prefix, so `Authorization: <token>` without the prefix did **not** slip through and nothing crashed. But with its default `auto_error=True`, a missing or malformed header returned **`403 {"detail":"Not authenticated"}`** instead of the `401 {"error":"Access token required"}` my prompt asked for. My guard parses the header itself (exactly `Bearer <token>`) and uses `HTTPBearer(auto_error=False)` only to draw the Swagger padlock.
+
+**2. What security flaws did it introduce?**
+- **Logout signs out the wrong person (measured).** It creates one global Supabase client and calls `supabase.auth.sign_out()` on it. The SDK stores the most recent login's session *inside* that client, so `sign_out()` ends **whoever logged in last**, not the caller. In the test, user A logged in, then user B logged in, then A logged out: **A's token still worked (200) and B's was dead (401)**. Every login also overwrites that shared session, so on a busy server any user's logout can kill another user's session. My code creates a fresh client per auth request and logs out with the caller's own token (`auth.admin.sign_out(token, scope="local")`).
+- **It over-shares on signup.** It returns `res.user.model_dump()`, the whole Supabase user object including `app_metadata`, `user_metadata` and identities. Mine returns only `id`, `email` and `created_at`.
+- **It catches everything.** `except Exception` around `get_user()` does fail closed, so an invalid token is safely rejected and it doesn't trust `get_user` blindly. But it also turns a Supabase outage into "Invalid or expired token". Mine returns 503 for an outage.
+- It did **not** use the `service_role` key, and it doesn't log tokens. I checked the source for both.
+
+**3. What did my prompt forget, and what did the AI silently decide?**
+- **That this is a multi-user server.** The SDK's examples are written for one user in one app, and the AI copied that single-client pattern.
+- ***How* logout should identify the session.** It picked `sign_out()` with no token.
+- **The error format and status codes for framework errors.** It picked FastAPI's defaults: `{"detail": ...}`, **422** for a missing password, and **403** from `HTTPBearer`.
+- **What a "user" response may contain.** It returned everything.
+
+**Other differences:** my `auth.py` is 409 lines against its 75, and the gap is real features: refresh, 403 admin, rate limiting, 503 handling and documentation. Its version is a fair minimal answer to the prompt I gave it. It also put everything in one file, while mine keeps auth in `auth.py`, separate from the task API.
+
+**Round 2** ([prompt-v2.md](ai-version/a4-auth/prompt-v2.md)): **Telling it this is a multi-user server (fresh client per auth request, logout with the caller's own token), the strict 401 header rules, fail-closed plus 503, and the `{"error"}`/400 format took it from 6/14 to 14/14, with the wrong-user logout fixed.** It still has no refresh endpoint, 403 route or login rate limit, and a failing sign-out would surface as a 500, because I never asked for those.
+
 ### The lesson
 
-Both first prompts produced code that *ran*, and a quick demo would have looked fine. Every real bug came from something I didn't specify, and I only knew what to specify, and what to test for, because I had built it by hand first. The AI's output was exactly as good as my specification.
+All three first prompts produced code that *ran*, and a quick demo would have looked fine. Every real bug came from something I didn't specify, and I only knew what to specify, and what to test for, because I had built it by hand first. The AI's output was exactly as good as my specification.
 
 ---
 
