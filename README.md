@@ -152,6 +152,20 @@ python -m unittest -v
 
 `test_api.py` has 15 endpoint tests that replay the A1 `curl` session over HTTP. They run against a separate **`tasks_test`** database on the same server, which is created automatically, so your real tasks are never touched. Postgres must be running (for example with `docker compose up -d db`).
 
+### Proof the swap didn't change the API
+
+The same tests have now run against **three storage engines**:
+
+| Version | Storage | Endpoint tests (13) | Persistence/seed tests (2) |
+|---------|---------|:---:|:---:|
+| A1 (commit `d980cd5`) | Python list | pass | restart test fails (expected: memory has no persistence) |
+| A2 (tag `a2`) | SQLite file | pass | pass |
+| A3 (now) | Postgres in Docker | pass | pass |
+
+Between A2 and A3, **not one assertion changed**. Comparing the test bodies (`git show a2:test_api.py` against the current file) finds a single difference, a renamed comment. Only the fixture changed: it used to point at a temporary SQLite file and now points at a `tasks_test` Postgres database.
+
+**Why that proves storage is "just an implementation detail":** the tests act like a client. They only send HTTP requests and check status codes and JSON, so they can't see whether a task lives in a list, a file or a database server. Identical tests passing on all three engines means the API's contract held while everything under it was replaced. That works because all SQL lives in one module, `db.py` (the *repository*), and the routes in `main.py` only call its functions. **A15 (Layered architecture)** formalizes exactly this boundary: routes → service → repository. Keeping that seam clean makes changes like "swap the database" or "add a cache" touch one layer instead of the whole app.
+
 ---
 
 ## Extras
