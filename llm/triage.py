@@ -5,7 +5,7 @@ import os
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
 
-from llm import client, pipeline
+from llm import cache, client, pipeline
 from llm.schema import Category, Priority, TriageRequest, TriageResult
 
 router = APIRouter(tags=["triage (A17)"])
@@ -45,7 +45,7 @@ def llm_enabled() -> bool:
     summary="Triage a to-do note with an LLM",
     description="Sorts a messy to-do note into one category and one priority from fixed lists. "
                 "Invalid input is rejected with 400 before any model call. Header X-Triage-Source says "
-                "where the answer came from: model, stub (LLM_STUB=1) or fallback (LLM_ENABLED=false).",
+                "where the answer came from: model, cache, stub (LLM_STUB=1) or fallback (LLM_ENABLED=false).",
     responses={
         400: {"description": "Invalid input",
               "content": {"application/json": {"example": {"error": "body.text: Field required"}}}},
@@ -65,6 +65,13 @@ def triage(body: TriageRequest, response: Response):
     if stub_mode():
         response.headers["X-Triage-Source"] = "stub"
         return STUB_RESULT
+    cache_key = None
+    if cache.enabled():
+        cache_key = cache.key(body.text, client.prompt_version(), client.model_name())
+        cached = cache.get(cache_key)
+        if cached is not None:
+            response.headers.update({"X-Triage-Source": "cache", "X-Triage-Prompt-Version": client.prompt_version()})
+            return cached
     try:
         outcome = pipeline.run_triage(body.text)
     except client.LLMUnavailable as exc:
@@ -87,4 +94,6 @@ def triage(body: TriageRequest, response: Response):
     response.headers["X-Triage-Source"] = "model"
     response.headers["X-Triage-Prompt-Version"] = client.prompt_version()
     response.headers["X-Triage-Repairs"] = str(outcome.repairs)
+    if cache_key:
+        cache.put(cache_key, outcome.result)  # only validated answers are ever cached
     return outcome.result

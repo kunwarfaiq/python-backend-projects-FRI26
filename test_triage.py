@@ -16,7 +16,7 @@ import openai
 from fastapi.testclient import TestClient
 
 import main
-from llm import client, pipeline
+from llm import cache, client, pipeline
 from llm.client import Completion
 
 GOOD = '{"category": "errand", "priority": "high", "confidence": 0.9, "reason": "A bill with a deadline."}'
@@ -37,6 +37,7 @@ class TriageEndpoint(unittest.TestCase):
         self.quarantine = mock.patch.object(pipeline, "QUARANTINE", pipeline.QUARANTINE.with_name("test-quarantine.jsonl"))
         self.quarantine.start()
         pipeline.QUARANTINE.unlink(missing_ok=True)
+        cache.clear()
 
     def tearDown(self):
         pipeline.QUARANTINE.unlink(missing_ok=True)
@@ -112,6 +113,29 @@ class TriageEndpoint(unittest.TestCase):
         with mock.patch.object(client, "complete", return_value=refusing) as model:
             res = self.post({"text": "something"})
         self.assertEqual((res.status_code, model.call_count), (422, 1))
+
+    # -- Extra: cache
+    def test_same_note_twice_costs_one_call(self):
+        with fake_model(GOOD) as model:
+            first = self.post({"text": "Pay the gas bill"})
+            second = self.post({"text": "  pay   the GAS bill "})  # same note after normalising
+        self.assertEqual((first.headers["X-Triage-Source"], second.headers["X-Triage-Source"]), ("model", "cache"))
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(model.call_count, 1)
+
+    def test_new_prompt_version_is_a_cache_miss(self):
+        with fake_model(GOOD, GOOD) as model:
+            self.post({"text": "pay the gas bill"})
+            with mock.patch.dict(os.environ, {"LLM_PROMPT_VERSION": "triage-v2"}), \
+                 mock.patch.object(client, "load_prompt", return_value="system prompt v2"):
+                self.post({"text": "pay the gas bill"})
+        self.assertEqual(model.call_count, 2)
+
+    def test_failures_are_never_cached(self):
+        with fake_model(BAD_ENUM, BAD_ENUM, GOOD) as model:
+            self.assertEqual(self.post({"text": "buy milk"}).status_code, 422)
+            self.assertEqual(self.post({"text": "buy milk"}).status_code, 200)
+        self.assertEqual(model.call_count, 3)
 
     # -- Stage 4: kill switch
     def test_kill_switch_answers_with_fallback_and_no_model_call(self):

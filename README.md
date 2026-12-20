@@ -231,6 +231,14 @@ A5 showed that **a refusal isn't an exception, it's an answer**, and my Stage 3 
 
 A bonus from the same run: Groq returned a real **429 with `Retry-After: 1`** in the middle of the attacks. The log shows `"wait_s": 1.0, "wait_source": "Retry-After"`, then success on attempt 2. That's the Stage 4 retry policy working for real, not just in a test.
 
+#### Cache repeated requests
+
+[`llm/cache.py`](llm/cache.py) is a small in-memory LRU cache (1,000 entries, 1-hour TTL). Its key is **sha256(prompt version + model + the note, lower-cased with whitespace collapsed)**. Because the prompt version is in the key, switching to `triage-v2` makes every v1 answer stale automatically. Only validated answers are cached; failures, refusals, stub and fallback answers never are. `X-Triage-Source: cache` marks a hit, and `LLM_CACHE=off` disables it.
+
+Live: the same note twice took **0.74 s** (model), then **0.011 s** (cache), with 1 model call in the log. Tested: a re-spaced and re-capitalised note is a hit, a new prompt version is a miss, and a 422 is never cached.
+
+Is it worth it here? Honestly, not much: to-do notes are mostly unique, so real hit rates would be low. It pays off for client retries, double-clicks and re-running the eval while developing, which is exactly where the free-tier quota goes.
+
 ---
 
 ## Quick Start (one command)
