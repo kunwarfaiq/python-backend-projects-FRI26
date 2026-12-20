@@ -295,3 +295,48 @@ def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
 )
 def admin_area(user: CurrentUser = Depends(require_admin)):
     return {"message": f"Welcome, admin {user.email}."}
+
+
+# ---------------------------------------------------------------------------
+# Extra: refresh flow
+# ---------------------------------------------------------------------------
+class RefreshBody(BaseModel):
+    refresh_token: StrictStr
+
+    @field_validator("refresh_token")
+    @classmethod
+    def not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be empty")
+        return v.strip()
+
+
+@router.post(
+    "/auth/refresh",
+    tags=["auth"],
+    summary="Swap a refresh token for a new access token",
+    responses={
+        200: {"description": "New access + refresh token"},
+        400: {"description": "Missing refresh_token"},
+        401: {"description": "Invalid, expired or already-used refresh token"},
+    },
+)
+def refresh(body: RefreshBody):
+    # Access tokens live 1 hour; the refresh token gets a new one without asking for the
+    # password again. Supabase ROTATES refresh tokens: each one works once, and the
+    # response contains the replacement to store.
+    try:
+        res = new_client().auth.refresh_session(body.refresh_token)
+    except AuthApiError as exc:
+        if exc.status in (400, 401, 403):
+            return error(401, "Invalid or expired refresh token")
+        return _supabase_error(exc)
+    if res is None or res.session is None:
+        return error(401, "Invalid or expired refresh token")
+    session = res.session
+    return {
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token,
+        "token_type": "bearer",
+        "expires_in": session.expires_in,
+    }
