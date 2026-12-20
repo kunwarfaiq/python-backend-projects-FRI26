@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictStr, field_validator
-from supabase import AuthApiError, Client, ClientOptions, create_client
+from supabase import AuthApiError, AuthRetryableError, Client, ClientOptions, create_client
 
 load_dotenv()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
@@ -170,11 +170,35 @@ def public_info():
     "/protected/profile",
     tags=["protected"],
     summary="Your profile (requires a Bearer token)",
-    responses={401: {"description": "Access token required"}},
+    responses={
+        401: {"description": "Access token required / Invalid or expired token"},
+        503: {"description": "Supabase Auth unreachable"},
+    },
 )
 def profile(authorization: str | None = Header(default=None)):
     token = extract_bearer_token(authorization)
     if token is None:
         return unauthorized("Access token required")
-    # Stage 2: a token was presented, but it is NOT verified yet (Stage 3 adds that).
-    return {"message": "Token received (not verified yet)"}
+
+    # Ask Supabase whether the token is genuine. get_user() is a network call to
+    # Supabase, which checks the signature, the expiry, and that the session exists.
+    try:
+        res = _verifier.auth.get_user(token)
+    except AuthApiError:
+        return unauthorized("Invalid or expired token")
+    except (AuthRetryableError, httpx.HTTPError):
+        # Supabase unreachable: say so, never pretend the token is valid (fail closed).
+        return error(503, "Authentication service unavailable")
+    if res is None or res.user is None:  # never trust a "successful" call without a user
+        return unauthorized("Invalid or expired token")
+    user = res.user
+    return {
+        "id": user.id,
+        "email": user.email,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "last_sign_in_at": user.last_sign_in_at.isoformat() if user.last_sign_in_at else None,
+    }
+
+
+# get_user(token) keeps no session state, so one shared client is safe for verifying.
+_verifier = new_client()
