@@ -7,6 +7,9 @@ forwards credentials to Supabase and asks Supabase whether a token is genuine.
 
 import logging
 import os
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 
 import httpx
@@ -119,22 +122,86 @@ def signup(body: Credentials):
     return JSONResponse(status_code=201, content={"user": _public_user(res.user)})
 
 
+class LoginRateLimiter:
+    """Brute-force protection for POST /auth/login.
+
+    After MAX_FAILED wrong passwords for the same (client IP, email) within WINDOW
+    seconds, further attempts get 429 until the oldest failure ages out, and they are
+    refused *before* the password is sent to Supabase. A successful login clears the
+    count. In-memory, so it is per process: fine for one container; several
+    instances would share the counts in Redis instead.
+    """
+
+    MAX_FAILED = 5
+    WINDOW = 15 * 60  # seconds
+
+    def __init__(self):
+        self._failures: dict[tuple[str, str], deque[float]] = {}
+        self._lock = threading.Lock()  # sync routes run in a thread pool
+
+    def _recent(self, key, now):
+        q = self._failures.get(key)
+        if q is None:
+            return None
+        while q and now - q[0] > self.WINDOW:
+            q.popleft()
+        if not q:
+            del self._failures[key]
+            return None
+        return q
+
+    def retry_after(self, key) -> int:
+        """Seconds the caller must wait, or 0 if it may try now."""
+        now = time.monotonic()
+        with self._lock:
+            q = self._recent(key, now)
+            if q is None or len(q) < self.MAX_FAILED:
+                return 0
+            return max(1, int(self.WINDOW - (now - q[0])) + 1)
+
+    def record_failure(self, key) -> None:
+        with self._lock:
+            self._failures.setdefault(key, deque()).append(time.monotonic())
+
+    def reset(self, key) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+
+
+login_limiter = LoginRateLimiter()
+
+
 @router.post(
     "/auth/login",
     tags=["auth"],
     summary="Log in and get a JWT",
-    responses={200: {"description": "Access + refresh token"}, 400: {"description": "Missing email or password"}, 401: {"description": "Invalid login credentials"}},
+    responses={
+        200: {"description": "Access + refresh token"},
+        400: {"description": "Missing email or password"},
+        401: {"description": "Invalid login credentials"},
+        429: {"description": "Too many failed attempts; see Retry-After"},
+    },
 )
-def login(body: Credentials):
+def login(body: Credentials, request: Request):
+    key = (request.client.host if request.client else "unknown", body.email.lower())
+    wait = login_limiter.retry_after(key)
+    if wait:
+        return JSONResponse(
+            status_code=429,
+            content={"error": f"Too many failed login attempts. Try again in {wait} seconds."},
+            headers={"Retry-After": str(wait)},
+        )
     try:
         res = new_client().auth.sign_in_with_password({"email": body.email, "password": body.password})
     except AuthApiError as exc:
         if exc.code == "email_not_confirmed":
             return error(401, "Email not confirmed")
         if exc.status in (400, 401):
+            login_limiter.record_failure(key)
             # Same message whether the email exists or not, so attackers can't probe for accounts.
             return error(401, "Invalid login credentials")
         return _supabase_error(exc)
+    login_limiter.reset(key)
     session = res.session
     return {
         "access_token": session.access_token,
