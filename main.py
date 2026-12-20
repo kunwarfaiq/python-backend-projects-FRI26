@@ -20,6 +20,7 @@ app = FastAPI(
     description="A CRUD to-do service backed by PostgreSQL, with Supabase Auth for sign-up, login and protected routes.",
     version="1.0",
 )
+app.include_router(auth.router)
 
 
 # ---------------------------------------------------------------------------

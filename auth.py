@@ -10,7 +10,10 @@ import os
 
 import httpx
 from dotenv import load_dotenv
-from supabase import Client, ClientOptions, create_client
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, StrictStr, field_validator
+from supabase import AuthApiError, Client, ClientOptions, create_client
 
 load_dotenv()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
@@ -45,3 +48,91 @@ def check_connection() -> bool:
     except httpx.HTTPError as exc:
         log.warning("Could not reach Supabase Auth at %s: %s", SUPABASE_URL, exc)
         return False
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+router = APIRouter()
+
+
+def error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": message})
+
+
+class Credentials(BaseModel):
+    """Body for signup and login. Missing/blank fields -> 400 via main.py's validation handler."""
+
+    email: StrictStr
+    password: StrictStr
+
+    @field_validator("email")
+    @classmethod
+    def email_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("must not be empty")
+        return v
+
+    @field_validator("password")
+    @classmethod
+    def password_not_empty(cls, v: str) -> str:
+        if not v:  # never strip or alter a password, just require one
+            raise ValueError("must not be empty")
+        return v
+
+
+def _supabase_error(exc: AuthApiError) -> JSONResponse:
+    """Pass Supabase's own client errors on as 400; anything else is a 502 (upstream failed)."""
+    status = exc.status if exc.status in (400, 422, 429) else 502
+    return error(400 if status == 422 else status, exc.message)
+
+
+def _public_user(user) -> dict:
+    """Only safe, useful fields: never echo tokens or internal metadata back."""
+    return {
+        "id": user.id,
+        "email": user.email,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+@router.post(
+    "/auth/signup",
+    status_code=201,
+    tags=["auth"],
+    summary="Create an account",
+    responses={201: {"description": "User created"}, 400: {"description": "Missing/invalid email or password, or already registered"}},
+)
+def signup(body: Credentials):
+    try:
+        res = new_client().auth.sign_up({"email": body.email, "password": body.password})
+    except AuthApiError as exc:
+        return _supabase_error(exc)
+    return JSONResponse(status_code=201, content={"user": _public_user(res.user)})
+
+
+@router.post(
+    "/auth/login",
+    tags=["auth"],
+    summary="Log in and get a JWT",
+    responses={200: {"description": "Access + refresh token"}, 400: {"description": "Missing email or password"}, 401: {"description": "Invalid login credentials"}},
+)
+def login(body: Credentials):
+    try:
+        res = new_client().auth.sign_in_with_password({"email": body.email, "password": body.password})
+    except AuthApiError as exc:
+        if exc.code == "email_not_confirmed":
+            return error(401, "Email not confirmed")
+        if exc.status in (400, 401):
+            # Same message whether the email exists or not, so attackers can't probe for accounts.
+            return error(401, "Invalid login credentials")
+        return _supabase_error(exc)
+    session = res.session
+    return {
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token,
+        "token_type": "bearer",
+        "expires_in": session.expires_in,
+        "user": _public_user(res.user),
+    }
