@@ -262,5 +262,9 @@ That's **50% smaller**. Most of the saving came from the smaller **alpine** base
 
 The full A2 version, with its README, is preserved under the git tag [`a2`](../../tree/a2). Highlights:
 - Storage was a single `tasks.db` file. SQLite was chosen because it needs zero setup and survives restarts.
+- The same rows the API served, seen in **DB Browser for SQLite** (`done` is stored as `0`/`1`):
+
+  ![tasks.db open in DB Browser for SQLite](docs/db-browser.png)
+
 - Stage 4 explored SQL by hand. For example, `SELECT * FROM tasks WHERE done = 1;` returned only the one completed task, and changes made in the database showed up in the API instantly, because both read the same file.
 - The same `test_api.py` passed against the A1 in-memory version (except the persistence test). That was the first proof that storage is an implementation detail.
