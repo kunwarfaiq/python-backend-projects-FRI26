@@ -156,6 +156,27 @@ python -m unittest -v
 
 ## Extras
 
+### The mortality experiment (why volumes exist)
+
+**Without a volume.** I ran Postgres with no `-v`, created a table with two rows, removed the container, and started a fresh one from the same image:
+
+```
+$ docker run --name mortal ... postgres:17-alpine        # note: no -v
+rows before rm: 2
+$ docker rm -f mortal
+$ docker run --name mortal ... postgres:17-alpine        # fresh container, same image
+tasks table after rm: does not exist
+```
+
+**With the `taskdata` volume (this stack).** I created two tasks, ran `docker compose down` (which removes both containers) and then `docker compose up`, and both tasks were still there:
+
+```
+before down: ... {"id":4,"title":"Survive compose down"}, {"id":5,"title":"Me too"}]
+after up:    ... {"id":4,"title":"Survive compose down"}, {"id":5,"title":"Me too"}]
+```
+
+A container's own filesystem is thrown away with the container, so a database that only writes there loses everything on `docker rm`. A volume is storage that lives *outside* the container, so the next container that mounts it picks up exactly where the last one left off.
+
 ### A real health check
 
 `GET /health` runs `SELECT 1` against Postgres:
