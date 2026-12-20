@@ -1,0 +1,5 @@
+# Keep Linux-side files with LF endings so Docker/compose read them cleanly on Windows checkouts
+Dockerfile text eol=lf
+compose.yaml text eol=lf
+.env* text eol=lf
+*.sh text eol=lf

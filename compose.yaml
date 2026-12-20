@@ -1,0 +1,36 @@
+# One command for the whole stack:  docker compose up
+# All credentials come from .env (copy .env.example to .env first). Nothing is hardcoded here.
+name: crud-api
+
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Inside the compose network the database is reached by its service name "db", not localhost.
+      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+    depends_on:
+      db:
+        condition: service_healthy   # wait until Postgres accepts connections, not just "started"
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - taskdata:/var/lib/postgresql/data   # rows live here and survive "docker compose down"
+    ports:
+      - "5432:5432"   # optional: lets psql/DBeaver on your machine (and the tests) reach the database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+volumes:
+  taskdata:
