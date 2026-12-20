@@ -10,7 +10,7 @@ import os
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictStr, field_validator
 from supabase import AuthApiError, Client, ClientOptions, create_client
@@ -136,3 +136,45 @@ def login(body: Credentials):
         "expires_in": session.expires_in,
         "user": _public_user(res.user),
     }
+
+
+# ---------------------------------------------------------------------------
+# Public and protected gates
+# ---------------------------------------------------------------------------
+def extract_bearer_token(authorization: str | None) -> str | None:
+    """Return the token from 'Authorization: Bearer <token>', or None if absent/malformed.
+
+    Strict on purpose: the scheme must be 'Bearer' (case-insensitive, per RFC 6750)
+    followed by exactly one non-empty token. 'Authorization: <token>' without the
+    prefix, 'Bearer' with nothing after it, or extra words are all rejected.
+    """
+    if not authorization:
+        return None
+    parts = authorization.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    return parts[1]
+
+
+def unauthorized(message: str) -> JSONResponse:
+    """401 with a JSON error, plus the standard header telling clients which scheme to use."""
+    return JSONResponse(status_code=401, content={"error": message}, headers={"WWW-Authenticate": "Bearer"})
+
+
+@router.get("/public/info", tags=["public"], summary="Public info (no auth)")
+def public_info():
+    return {"message": "Welcome stranger! This info is public."}
+
+
+@router.get(
+    "/protected/profile",
+    tags=["protected"],
+    summary="Your profile (requires a Bearer token)",
+    responses={401: {"description": "Access token required"}},
+)
+def profile(authorization: str | None = Header(default=None)):
+    token = extract_bearer_token(authorization)
+    if token is None:
+        return unauthorized("Access token required")
+    # Stage 2: a token was presented, but it is NOT verified yet (Stage 3 adds that).
+    return {"message": "Token received (not verified yet)"}
