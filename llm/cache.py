@@ -31,7 +31,8 @@ def enabled() -> bool:
 def key(note: str, prompt_version: str, model: str) -> str:
     normalised = " ".join(note.lower().split())
     mode = "structured" if os.getenv("LLM_STRUCTURED", "off").strip().lower() in ("on", "1", "true", "strict") else "plain"
-    return hashlib.sha256(f"{prompt_version}\n{model}\n{mode}\n{normalised}".encode("utf-8")).hexdigest()
+    day = time.strftime("%Y-%m-%d", time.gmtime())  # prompts with {today} change meaning every day
+    return hashlib.sha256(f"{prompt_version}\n{model}\n{mode}\n{day}\n{normalised}".encode("utf-8")).hexdigest()
 
 
 def get(k: str) -> TriageResult | None:

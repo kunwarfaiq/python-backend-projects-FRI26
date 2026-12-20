@@ -254,6 +254,28 @@ Groq accepts the Pydantic schema directly as `response_format={"type": "json_sch
 
 I kept it **off by default** because support is patchy across providers (OpenRouter's free router and small Ollama models may ignore or reject it), and the endpoint must work the same everywhere. On Groq I'd turn it on.
 
+#### Prompt v2: one change, A/B tested
+
+[`prompts/triage-v2.md`](prompts/triage-v2.md) is v1 plus **one line**: *"Today is {today}. Use it to turn words like "today", "friday", "sunday" or "next month" into real deadlines…"*. The code fills in `{today}`, e.g. *Sunday 20 December 2026*. The date is my content, so it may go in the system prompt; the note still never does. The cache key includes the day, because a dated prompt means something different tomorrow. Try it with `LLM_PROMPT_VERSION=triage-v2`.
+
+| `gpt-oss-20b`, 2026-12-20 (a Sunday) | category | priority | priority misses |
+|---|---|---|---|
+| `triage-v1` | 7/8 | 6/8 | #4 Spanish (normal, not low) · **#5 mum's bday sunday** (normal, not high) |
+| `triage-v2` | **8/8** | 6/8 | #4 Spanish · **#6 "stuff for thursday"** (**high**, not normal) |
+
+**Did it help?** Half. The date fixed exactly the case it targeted: the birthday is *today*, so #5 became `high`. The passport also flipped to `errand` as a side effect. But it **created a new miss**: given a date, the model made *"stuff for thursday"* (four days away, and too vague to sort) `high`, which breaks the when-unsure rule. Same priority score, different mistakes. I wouldn't have seen that without the eval. **v1 stays the default**; a v3 would say *"when unsure, priority is normal even if a day is mentioned"*.
+
+#### Race two models
+
+Same prompt (`triage-v1`), same 8 cases, same day:
+
+| Model | category | priority | avg tokens in / out | avg latency | price per 1M in / out | cost per call | 10,000/day |
+|---|---|---|---|---|---|---|---|
+| **`openai/gpt-oss-20b`** | 7/8 | 6/8 | 717 / 145 | **572 ms** | $0.17 / $0.36 | **$0.00017** | **$1.74** |
+| `openai/gpt-oss-120b` | **8/8** | 6/8 | 717 / 168 | 797 ms | $0.33 / $0.71 | $0.00036 | $3.56 |
+
+Prices are from Groq's [models page](https://console.groq.com/docs/models), checked 2026-12-20. The 120b model got the passport right but still missed the birthday (it can't know today's date either). For **twice the cost and 40% more latency**, it bought one category on one case, and the cheaper model with the schema switched on (8/8) or prompt v2 (8/8) matches that. **I'd ship `gpt-oss-20b`.** That's model selection as an engineering decision: the bigger model isn't automatically the better buy.
+
 ---
 
 ## Quick Start (one command)

@@ -64,8 +64,18 @@ def prompt_version() -> str:
 
 
 @lru_cache
-def load_prompt(version: str) -> str:
+def _prompt_file(version: str) -> str:
     return (PROMPTS_DIR / f"{version}.md").read_text(encoding="utf-8")
+
+
+def today() -> str:
+    return datetime.now(timezone.utc).strftime("%A %d %B %Y")  # e.g. "Sunday 20 December 2026"
+
+
+def load_prompt(version: str) -> str:
+    """The prompt file, with {today} filled in (v2+). The date is OUR content, so it may go in the
+    system prompt; the user's note never does."""
+    return _prompt_file(version).replace("{today}", today())
 
 
 def structured_output() -> bool:
