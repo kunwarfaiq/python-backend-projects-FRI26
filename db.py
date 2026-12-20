@@ -1,13 +1,27 @@
-"""Database storage layer for Task API using built-in sqlite3."""
+"""Repository: the ONE module that talks to the database.
 
+A3 moves storage from SQLite to PostgreSQL (running in Docker), one stage at a time:
+  Stage 1 - connect to Postgres via DATABASE_URL, create + seed the table  (this commit)
+  Stage 2 - reads move to Postgres
+  Stage 3 - writes move to Postgres, SQLite is removed
+"""
+
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-# tasks.db lives next to this file, no matter which directory the server is started from.
-# It is created automatically on first run and is git-ignored, so every clone starts fresh.
-DB_FILE = Path(__file__).resolve().parent / "tasks.db"
+import psycopg
+from dotenv import load_dotenv
+from psycopg.rows import dict_row
+
+# Read DATABASE_URL from a git-ignored .env file (real environment variables win,
+# which is how docker compose will pass it in later). No credentials in the code.
+load_dotenv()
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not set. Copy .env.example to .env and fill it in.")
 
 SEED_TASKS = [
     {"title": "Buy groceries", "done": False},
@@ -17,12 +31,45 @@ SEED_TASKS = [
 
 
 @contextmanager
-def get_connection() -> Iterator[sqlite3.Connection]:
-    """Open a connection, commit on success / roll back on error, always close.
+def get_connection() -> Iterator[psycopg.Connection]:
+    """Open a Postgres connection; commit on success, roll back on error, always close."""
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        yield conn
 
-    Note: sqlite3's own `with conn:` only commits or rolls back — it does NOT
-    close the connection, so we wrap it to make sure the file handle is released.
-    """
+
+def init_db() -> None:
+    """Create the tasks table if missing and seed three tasks only if it is empty."""
+    with get_connection() as conn:  # one transaction: table + seed are all-or-nothing
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id    SERIAL  PRIMARY KEY,
+                title TEXT    NOT NULL,
+                done  BOOLEAN NOT NULL DEFAULT FALSE
+            )
+            """
+        )
+        # Lock the table before counting, so two app instances starting at the
+        # same moment can't both see "0 rows" and seed twice.
+        conn.execute("LOCK TABLE tasks IN SHARE ROW EXCLUSIVE MODE")
+        count = conn.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"]
+        if count == 0:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO tasks (title, done) VALUES (%s, %s)",
+                    [(t["title"], t["done"]) for t in SEED_TASKS],
+                )
+    _init_sqlite()  # temporary: reads/writes still use SQLite until Stages 2-3
+
+
+# ---------------------------------------------------------------------------
+# Legacy SQLite storage (A2). Removed once every function has moved to Postgres.
+# ---------------------------------------------------------------------------
+DB_FILE = Path(__file__).resolve().parent / "tasks.db"
+
+
+@contextmanager
+def _sqlite_connection() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     try:
@@ -32,40 +79,17 @@ def get_connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def init_db() -> None:
-    """Initialize SQLite database: create table + index, and seed if empty."""
-    with get_connection() as conn:
+def _init_sqlite() -> None:
+    with _sqlite_connection() as conn:
         conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                done INTEGER NOT NULL DEFAULT 0
-            )
-            """
+            "CREATE TABLE IF NOT EXISTS tasks ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
         )
-        # Index on the column the ?done= filter and /stats query, so SQLite can
-        # jump straight to matching rows instead of scanning the whole table.
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done)")
-
-    # Seed inside one explicit transaction: either all three tasks go in, or none.
-    # A crash half-way can never leave 1 or 2 seed rows behind (which would then
-    # also block the seed forever, because the table would no longer be empty).
-    conn = sqlite3.connect(DB_FILE, isolation_level=None)  # manual transaction control
-    try:
-        conn.execute("BEGIN IMMEDIATE")  # take the write lock before counting
-        count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
-        if count == 0:
+        if conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0:
             conn.executemany(
                 "INSERT INTO tasks (title, done) VALUES (?, ?)",
                 [(t["title"], 1 if t["done"] else 0) for t in SEED_TASKS],
             )
-        conn.execute("COMMIT")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    finally:
-        conn.close()
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -103,14 +127,14 @@ def get_all_tasks(
     sql += f" ORDER BY {SORT_COLUMNS[sort]} LIMIT ? OFFSET ?"
     params += [limit, offset]
 
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         rows = conn.execute(sql, params).fetchall()
         return [_row_to_dict(row) for row in rows]
 
 
 def get_stats() -> dict[str, int]:
     """Count tasks with SQL instead of counting in Python."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         row = conn.execute(
             "SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done FROM tasks"
         ).fetchone()
@@ -119,7 +143,7 @@ def get_stats() -> dict[str, int]:
 
 def get_task(task_id: int) -> dict[str, Any] | None:
     """Return one task by id, or None if no row matches."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         row = conn.execute(
             "SELECT * FROM tasks WHERE id = ?", (task_id,)
         ).fetchone()
@@ -128,7 +152,7 @@ def get_task(task_id: int) -> dict[str, Any] | None:
 
 def create_task(title: str) -> dict[str, Any]:
     """Insert a new task (done = 0) and return it with the id SQLite assigned."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         cursor = conn.execute(
             "INSERT INTO tasks (title, done) VALUES (?, ?)", (title, 0)
         )
@@ -137,7 +161,7 @@ def create_task(title: str) -> dict[str, Any]:
 
 def update_task(task_id: int, title: str, done: bool) -> dict[str, Any] | None:
     """Overwrite title/done for a task. Returns the updated task, or None if missing."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         cursor = conn.execute(
             "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
             (title, 1 if done else 0, task_id),
@@ -149,14 +173,14 @@ def update_task(task_id: int, title: str, done: bool) -> dict[str, Any] | None:
 
 def delete_task(task_id: int) -> bool:
     """Delete a task by id. Returns True if a row was deleted."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
         return cursor.rowcount > 0
 
 
 def reset_to_seed() -> None:
     """Restore table to seed tasks."""
-    with get_connection() as conn:
+    with _sqlite_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM tasks")
         cursor.execute("DELETE FROM sqlite_sequence WHERE name='tasks'")
