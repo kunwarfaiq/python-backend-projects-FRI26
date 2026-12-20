@@ -23,6 +23,11 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()  # the public anon / p
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set. Copy .env.example to .env and fill them in.")
 
+# Who counts as an admin (for the 403 example). Comma-separated emails in .env.
+# Kept in our own config on purpose: marking admins inside Supabase (app_metadata)
+# would need the service_role key, which this project never uses.
+ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+
 log = logging.getLogger("uvicorn.error")
 
 
@@ -270,3 +275,23 @@ def logout(user: CurrentUser = Depends(get_current_user)):
     except AuthApiError as exc:
         return _supabase_error(exc)
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Extra: authorization (403) on top of authentication (401)
+# ---------------------------------------------------------------------------
+def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    """Builds on the guard: first "who are you?" (401), then "are you allowed?" (403)."""
+    if (user.email or "").lower() not in ADMIN_EMAILS:
+        raise AuthFailure(403, "Admin access required")
+    return user
+
+
+@router.get(
+    "/protected/admin",
+    tags=["protected"],
+    summary="Admins only (401 if not logged in, 403 if not an admin)",
+    responses={**_GUARDED, 403: {"description": "Logged in, but not an admin"}},
+)
+def admin_area(user: CurrentUser = Depends(require_admin)):
+    return {"message": f"Welcome, admin {user.email}."}
