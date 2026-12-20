@@ -11,6 +11,8 @@ so re-running the scraper while developing costs the site nothing.
 """
 
 import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -29,6 +31,18 @@ class FetchError(Exception):
         self.url = url
         self.reason = reason
         self.status = status
+
+
+@dataclass
+class Page:
+    url: str
+    html: bytes
+    from_cache: bool
+    fetched_at: str  # ISO-8601 UTC time the page was really downloaded (cache file time for cache hits)
+
+
+def _utc_iso(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cache_name(url: str) -> str:
@@ -50,12 +64,13 @@ class PoliteFetcher:
         self.pages_fetched = 0
         self.cache_hits = 0
 
-    def get(self, url: str) -> tuple[bytes, bool]:
-        """Return (raw HTML bytes, came_from_cache). Raises FetchError on failure."""
+    def get(self, url: str) -> Page:
+        """Return the page, from cache if we have it. Raises FetchError on failure."""
         path = self.cache_dir / cache_name(url)
         if path.exists():
             self.cache_hits += 1
-            return path.read_bytes(), True
+            # Provenance stays honest: a cached page was fetched when the file was written, not now.
+            return Page(url, path.read_bytes(), True, _utc_iso(path.stat().st_mtime))
 
         self._wait_politely()
         try:
@@ -71,7 +86,7 @@ class PoliteFetcher:
         # Save the raw bytes: the parser reads the page's own <meta charset>, so "£" stays "£".
         path.write_bytes(resp.content)
         self.pages_fetched += 1
-        return resp.content, False
+        return Page(url, resp.content, False, _utc_iso(time.time()))
 
     def _wait_politely(self) -> None:
         elapsed = time.monotonic() - self._last_request
