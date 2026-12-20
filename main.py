@@ -21,6 +21,7 @@ app = FastAPI(
     version="1.0",
 )
 app.include_router(auth.router)
+app.add_exception_handler(auth.AuthFailure, auth.auth_failure_handler)
 
 
 # ---------------------------------------------------------------------------

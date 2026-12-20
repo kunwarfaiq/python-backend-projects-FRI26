@@ -7,11 +7,12 @@ forwards credentials to Supabase and asks Supabase whether a token is genuine.
 
 import logging
 import os
+from dataclasses import dataclass
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Header
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, StrictStr, field_validator
 from supabase import AuthApiError, AuthRetryableError, Client, ClientOptions, create_client
 
@@ -156,9 +157,70 @@ def extract_bearer_token(authorization: str | None) -> str | None:
     return parts[1]
 
 
-def unauthorized(message: str) -> JSONResponse:
-    """401 with a JSON error, plus the standard header telling clients which scheme to use."""
-    return JSONResponse(status_code=401, content={"error": message}, headers={"WWW-Authenticate": "Bearer"})
+class AuthFailure(Exception):
+    """Raised by the guard to stop a request early. Turned into JSON by auth_failure_handler."""
+
+    def __init__(self, status: int, message: str):
+        self.status = status
+        self.message = message
+
+
+async def auth_failure_handler(request: Request, exc: AuthFailure) -> JSONResponse:
+    headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None
+    return JSONResponse(status_code=exc.status, content={"error": exc.message}, headers=headers)
+
+
+@dataclass
+class CurrentUser:
+    """What the guard hands to a protected route once the token is verified."""
+
+    id: str
+    email: str | None
+    created_at: str | None
+    last_sign_in_at: str | None
+    access_token: str  # kept so /auth/logout can end exactly this session
+
+    def public(self) -> dict:
+        return {"id": self.id, "email": self.email, "created_at": self.created_at, "last_sign_in_at": self.last_sign_in_at}
+
+
+# get_user(token) keeps no session state, so one shared client is safe for verifying.
+_verifier = new_client()
+
+
+def get_current_user(authorization: str | None = Header(default=None)) -> CurrentUser:
+    """THE guard: a FastAPI dependency. Add `user: CurrentUser = Depends(get_current_user)`
+    to any route and its body only runs for a verified user. No auth code in the route itself."""
+    token = extract_bearer_token(authorization)
+    if token is None:
+        raise AuthFailure(401, "Access token required")
+
+    # Ask Supabase whether the token is genuine. get_user() is a network call to
+    # Supabase, which checks the signature, the expiry, and that the session exists.
+    try:
+        res = _verifier.auth.get_user(token)
+    except AuthApiError:
+        raise AuthFailure(401, "Invalid or expired token")
+    except (AuthRetryableError, httpx.HTTPError):
+        # Supabase unreachable: say so, never pretend the token is valid (fail closed).
+        raise AuthFailure(503, "Authentication service unavailable")
+    if res is None or res.user is None:  # never trust a "successful" call without a user
+        raise AuthFailure(401, "Invalid or expired token")
+
+    u = res.user
+    return CurrentUser(
+        id=u.id,
+        email=u.email,
+        created_at=u.created_at.isoformat() if u.created_at else None,
+        last_sign_in_at=u.last_sign_in_at.isoformat() if u.last_sign_in_at else None,
+        access_token=token,
+    )
+
+
+_GUARDED = {
+    401: {"description": "Access token required / Invalid or expired token"},
+    503: {"description": "Supabase Auth unreachable"},
+}
 
 
 @router.get("/public/info", tags=["public"], summary="Public info (no auth)")
@@ -166,39 +228,31 @@ def public_info():
     return {"message": "Welcome stranger! This info is public."}
 
 
-@router.get(
-    "/protected/profile",
-    tags=["protected"],
-    summary="Your profile (requires a Bearer token)",
-    responses={
-        401: {"description": "Access token required / Invalid or expired token"},
-        503: {"description": "Supabase Auth unreachable"},
-    },
+@router.get("/protected/profile", tags=["protected"], summary="Your profile", responses=_GUARDED)
+def profile(user: CurrentUser = Depends(get_current_user)):
+    return user.public()
+
+
+@router.get("/protected/dashboard", tags=["protected"], summary="Your dashboard", responses=_GUARDED)
+def dashboard(user: CurrentUser = Depends(get_current_user)):
+    # Reuses the same guard: zero new auth code here.
+    return {"message": f"Welcome to your dashboard, {user.email}!", "user_id": user.id}
+
+
+@router.post(
+    "/auth/logout",
+    status_code=204,
+    tags=["auth"],
+    summary="Log out (ends this session)",
+    responses={204: {"description": "Logged out"}, **_GUARDED},
 )
-def profile(authorization: str | None = Header(default=None)):
-    token = extract_bearer_token(authorization)
-    if token is None:
-        return unauthorized("Access token required")
-
-    # Ask Supabase whether the token is genuine. get_user() is a network call to
-    # Supabase, which checks the signature, the expiry, and that the session exists.
+def logout(user: CurrentUser = Depends(get_current_user)):
+    # Server-side note: client.auth.sign_out() would only end the session stored
+    # *inside that client object*, and our clients store none. admin.sign_out(jwt)
+    # calls Supabase's /logout with the USER'S OWN token (no service key needed),
+    # so it ends exactly this user's session. scope="local" = this device only.
     try:
-        res = _verifier.auth.get_user(token)
-    except AuthApiError:
-        return unauthorized("Invalid or expired token")
-    except (AuthRetryableError, httpx.HTTPError):
-        # Supabase unreachable: say so, never pretend the token is valid (fail closed).
-        return error(503, "Authentication service unavailable")
-    if res is None or res.user is None:  # never trust a "successful" call without a user
-        return unauthorized("Invalid or expired token")
-    user = res.user
-    return {
-        "id": user.id,
-        "email": user.email,
-        "created_at": user.created_at.isoformat() if user.created_at else None,
-        "last_sign_in_at": user.last_sign_in_at.isoformat() if user.last_sign_in_at else None,
-    }
-
-
-# get_user(token) keeps no session state, so one shared client is safe for verifying.
-_verifier = new_client()
+        new_client().auth.admin.sign_out(user.access_token, scope="local")
+    except AuthApiError as exc:
+        return _supabase_error(exc)
+    return Response(status_code=204)
