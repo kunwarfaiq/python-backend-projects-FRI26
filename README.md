@@ -2,13 +2,16 @@
 
 A CRUD to-do API built with **FastAPI**. It stores tasks in **PostgreSQL**, and the API and the database each run in their own **Docker** container. One command starts the whole stack.
 
+**A4 adds authentication.** Users sign up, log in and log out through **Supabase Auth**, which acts as the Identity Provider: it stores the accounts, hashes the passwords and signs the JWTs. This API never stores a password or does any cryptography itself. It forwards credentials to Supabase, then verifies the token on every protected request using one reusable guard.
+
 The storage has moved three times while the API stayed the same:
 
 | Assignment | Where tasks live | What runs it |
 |------------|------------------|--------------|
 | A1 | a Python list in memory | the app itself (lost on restart) |
 | A2 | a `tasks.db` file | SQLite (see git tag [`a2`](../../tree/a2)) |
-| **A3 (now)** | **rows in Postgres** | **a database server in a container** |
+| A3 | rows in Postgres | a database server in a container (see git tag [`a3`](../../tree/a3)) |
+| **A4 (now)** | rows in Postgres + **Supabase Auth** for users | the same stack, plus Supabase as Identity Provider |
 
 ---
 
@@ -19,9 +22,11 @@ You need **Docker** with **Docker Compose**, for example Docker Engine in WSL2 U
 ```bash
 git clone https://github.com/kunwarfaiq/crud-api.git
 cd crud-api
-cp .env.example .env        # then set your own password in .env
+cp .env.example .env        # then set your own Postgres password and Supabase URL + key in .env
 docker compose up
 ```
+
+**Supabase setup (once, about 3 minutes):** create a free project at [supabase.com](https://supabase.com). Under **Project Settings → API**, copy the **Project URL** and the **anon / publishable key** into `.env` (never the `service_role` / `sb_secret_` key). Then, under **Authentication → Sign In / Providers → Email**, turn **Confirm email** off so a fresh signup can log in immediately. That setting is for practice only. In production, leave email confirmation on.
 
 - API: **http://localhost:8000**
 - Swagger docs: **http://localhost:8000/docs**
@@ -43,12 +48,81 @@ All credentials come from environment variables. Nothing is hardcoded in the cod
 | `POSTGRES_PASSWORD` | the same two places | `change-me` |
 | `POSTGRES_DB` | the same two places (the database name) | `tasks` |
 | `DATABASE_URL` | the app, when run **outside** Docker (`uvicorn main:app`) | `postgres://postgres:change-me@localhost:5432/tasks` |
+| `SUPABASE_URL` | the app: your Supabase project | `https://your-project-ref.supabase.co` |
+| `SUPABASE_KEY` | the app: the **public** anon / publishable key | `sb_publishable_…` |
 
 Inside compose, the app's `DATABASE_URL` is built from the three `POSTGRES_*` values and points at the service name **`db`**, not `localhost`. Inside the compose network, `localhost` would mean the API container itself.
 
 ---
 
-## Endpoints
+## Authentication (A4)
+
+### The five auth endpoints
+
+| Method | Path | Purpose | Auth header | Success | Errors |
+|--------|------|---------|-------------|---------|--------|
+| `POST` | `/auth/signup` | Create an account (`{"email","password"}`) | none | **201** + user | 400 missing/invalid input or already registered |
+| `POST` | `/auth/login` | Log in, get a JWT | none | **200** + `access_token`, `refresh_token` | 400 missing input · 401 `Invalid login credentials` |
+| `POST` | `/auth/logout` | End this session | `Authorization: Bearer <token>` | **204** (empty) | 401 |
+| `GET` | `/protected/profile` | Your id, email, created date | `Authorization: Bearer <token>` | **200** | 401 `Access token required` / `Invalid or expired token` |
+| `GET` | `/public/info` | Public message | none | **200** | — |
+
+There's also `GET /protected/dashboard`, a second protected route that reuses the same guard with no new auth code.
+All errors are JSON `{"error": "..."}`. Every 401 also sends `WWW-Authenticate: Bearer`.
+
+### Swagger UI with the Authorize padlock
+
+Open **http://localhost:8000/docs**, run `POST /auth/login` with **Try it out**, copy the `access_token`, click **Authorize**, paste it, and call `GET /protected/profile` from the browser. Protected routes show a lock icon.
+
+![Swagger UI with the Authorize padlock on the protected routes](docs/swagger-auth.png)
+
+### The full flow with `curl -i`
+
+```
+$ curl -i -X POST http://localhost:8000/auth/signup -H "Content-Type: application/json" -d '{"email":"demo@example.com","password":"password123"}'
+HTTP/1.1 201 Created
+{"user":{"id":"d435ce9d-0aa6-4cbc-90e6-5222835ffec2","email":"demo@example.com","created_at":"2026-12-20T12:56:10.460998+00:00"}}
+
+$ curl -i -X POST http://localhost:8000/auth/login -H "Content-Type: application/json" -d '{"email":"demo@example.com","password":"password123"}'
+HTTP/1.1 200 OK
+{"access_token":"eyJhbGciOiJFUzI…","refresh_token":"…","token_type":"bearer","expires_in":3600,"user":{...}}
+
+$ curl -i http://localhost:8000/protected/profile -H "Authorization: Bearer $TOKEN"
+HTTP/1.1 200 OK
+{"id":"d435ce9d-0aa6-4cbc-90e6-5222835ffec2","email":"demo@example.com","created_at":"2026-12-20T12:56:10.460998+00:00","last_sign_in_at":"2026-12-20T12:56:10.976963+00:00"}
+
+$ curl -i http://localhost:8000/protected/profile -H "Authorization: Bearer $TAMPERED"    # one character changed in the middle
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer
+{"error":"Invalid or expired token"}
+
+$ curl -i http://localhost:8000/protected/profile
+HTTP/1.1 401 Unauthorized
+{"error":"Access token required"}
+
+$ curl -i -X POST http://localhost:8000/auth/logout -H "Authorization: Bearer $TOKEN"
+HTTP/1.1 204 No Content
+```
+
+### How it works
+
+| Piece | Where | What it does |
+|-------|-------|--------------|
+| `get_current_user` | `auth.py` | **The guard**, a FastAPI dependency. It extracts the token, asks Supabase (`auth.get_user(token)`) whether it's genuine, and injects a `CurrentUser` into the route. Any route becomes protected by adding `user: CurrentUser = Depends(get_current_user)`. |
+| `extract_bearer_token` | `auth.py` | Strict header parsing: the header must be exactly `Bearer <token>` (case-insensitive scheme). A bare `Authorization: <token>`, `Bearer` with nothing after it, `Basic …`, or extra words are all rejected with 401. |
+| `HTTPBearer` | `auth.py` | Tells Swagger the guarded routes need a bearer JWT, which draws the **Authorize** button and the padlocks. |
+| `AuthFailure` handler | `auth.py`, registered in `main.py` | Turns guard failures into this API's `{"error": ...}` format, instead of FastAPI's default `{"detail": ...}`. |
+
+Security decisions worth knowing:
+- **Fail closed.** If Supabase raises an error, or returns no user, the request is rejected. If Supabase is unreachable, the guard returns **503**, never a 200 and never a misleading 401.
+- **A fresh Supabase client per signup/login/logout request.** The Python SDK stores the signed-in session *inside* the client object, so one shared client on a server would mix up different users' sessions. Token verification (`get_user(token)`) keeps no state, so it uses one shared client.
+- **Logout ends exactly this session.** `client.auth.sign_out()` only ends the session stored inside that client object, and ours store none. So logout calls Supabase's `/logout` with the **user's own token** (`auth.admin.sign_out(token, scope="local")`). That needs no admin key, and other devices stay logged in.
+- **The same login error whether or not the email exists** (`Invalid login credentials`), so nobody can probe which emails have accounts.
+- **Only the public anon / publishable key** is used. The `service_role` key bypasses all security and is never in this project.
+
+---
+
+## Task endpoints
 
 | Method   | Path             | Description                | Success | Error     |
 |----------|------------------|----------------------------|---------|-----------|
@@ -128,6 +202,7 @@ The three seed tasks are inserted **only when the table is empty**. The check an
 | File | Responsibility |
 |------|----------------|
 | `main.py` | HTTP layer: routes, validation, status codes. These stayed the same from A1 through A3. |
+| `auth.py` | **Authentication**: Supabase client, signup/login/logout routes, and the `get_current_user` guard. |
 | `db.py` | **Repository**, the only module that talks to the database. It uses psycopg 3 with `%s` placeholders (parameterized queries) everywhere. |
 | `Dockerfile` | Multi-stage build of the API image on `python:3.12-alpine`, running uvicorn as a non-root user. |
 | `compose.yaml` | Two services, `api` and `db` (`postgres:17-alpine`), plus a named volume `taskdata` for the rows. |
@@ -341,6 +416,7 @@ Both first prompts produced code that *ran*, and a quick demo would have looked 
 - Python 3.12, FastAPI, Uvicorn
 - PostgreSQL 17 (Docker image `postgres:17-alpine`)
 - psycopg 3 (Postgres driver), python-dotenv
+- Supabase Auth (Identity Provider) via the `supabase` Python SDK
 - Docker + Docker Compose
 
 ---
