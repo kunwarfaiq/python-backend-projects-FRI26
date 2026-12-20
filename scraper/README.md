@@ -23,7 +23,7 @@ A small, polite scraping pipeline: it downloads the first three catalogue pages 
 
 ## Run it
 
-Needs Python 3.10+. From the `scraper/` folder:
+**Lane: Python** (requests + BeautifulSoup + Pydantic). Needs Python 3.10+. From the `scraper/` folder:
 
 ```bash
 pip install -r requirements.txt
@@ -154,4 +154,6 @@ Everything we need is in the plain HTML the server sends back. The toscrape.com 
 
 ## Ethics note
 
-Scraping is only OK when the site owner is fine with it and you don't cost them much. This site says outright that it wants to be scraped, so the permission is clear. Even so, I kept the scraper slow, identified it honestly, cached every page so the site only ever served each one once, and limited it to 3 pages. A missing robots.txt doesn't mean "anything goes". Real sites have terms, rate limits and sometimes personal data, and those need checking *before* writing any code.
+- **Use the official API if there is one.** An API is the owner's invitation: it is stable, it costs them less, and it says what you may take. Scraping HTML is the fallback, not the first choice. Books to Scrape has no API and openly asks to be scraped.
+- **Never get around a login, a paywall or a block.** If a site asks who you are, charges for the page, or answers with a 403 or a CAPTCHA, that is a "no", not a puzzle. This scraper never retries a 403.
+- **Collect only what you need.** Eight fields from 63 pages, no personal data, every page fetched once and cached, slowly, with a User-Agent saying who I am. A missing robots.txt is not permission. Real sites have terms and rate limits that must be read *before* any code is written.
