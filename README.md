@@ -5,7 +5,7 @@ Production-style Python backend projects from the FlyRank internship (Backend Tr
 | Project | Folder | Assignments | Submitted version |
 |---------|--------|-------------|-------------------|
 | **Task API**: FastAPI CRUD, storage moved memory → SQLite → Postgres in Docker, plus Supabase auth | repo root (this README) | A1–A4 | tags [`a2`](../../tree/a2), [`a3`](../../tree/a3), [`a4`](../../tree/a4) |
-| **The polite scraper**: fetch → extract → normalize → validate → store → report | [`scraper/`](scraper/) | A9 | — |
+| **The polite scraper**: fetch → extract → normalize → validate → store → report | [`scraper/`](scraper/) | A9 | tag [`a9`](../../tree/a9) |
 
 ---
 
