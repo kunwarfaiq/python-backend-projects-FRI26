@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scraper dashboard</title><style>
+:root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e3e3de; --bar:#3a6ea5; --bad:#b3261e; --ok:#2e7d32; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#151514; --card:#1f1f1d; --ink:#ececea; --muted:#a3a39d; --line:#33332f; --bar:#7aa7d9; --bad:#f2b8b5; --ok:#a5d6a7; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:24px 16px; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, sans-serif; }
+main { max-width: 960px; margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+.sub { color: var(--muted); margin: 0 0 20px; }
+.tiles { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:12px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+.big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.label { color: var(--muted); font-size: 13px; }
+.grid2 { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-bottom:12px; }
+.row { display:grid; grid-template-columns: 90px 1fr 32px; gap:8px; align-items:center; margin:6px 0; font-variant-numeric: tabular-nums; }
+.track { background: var(--line); border-radius: 4px; height: 14px; }
+.fill { background: var(--bar); border-radius: 4px; height: 14px; }
+table { width:100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align: top; }
+td { overflow-wrap: anywhere; }
+.bad { color: var(--bad); } .ok { color: var(--ok); }
+</style></head>
+<body><main>
+<h1>Books to Scrape: scraper dashboard</h1>
+<p class="sub">First 3 catalogue pages of books.toscrape.com. Data last fresh: <strong>2026-12-20T13:47:01Z</strong> (newest page download, UTC).</p>
+<div class="tiles"><div class="card"><div class="big ">60</div><div class="label">Valid records</div></div><div class="card"><div class="big ">£12.84–£57.31</div><div class="label">Price range</div></div><div class="card"><div class="big ">£35.00</div><div class="label">Average price</div></div><div class="card"><div class="big ">60/60</div><div class="label">In stock</div></div><div class="card"><div class="big ok">0</div><div class="label">Failed pages</div></div><div class="card"><div class="big ok">0</div><div class="label">Invalid records</div></div></div>
+<div class="grid2">
+  <div class="card"><h2>Prices</h2><div class="row"><span>£0–20</span><div class="track"><div class="fill" style="width:88%"></div></div><span>14</span></div><div class="row"><span>£20–30</span><div class="track"><div class="fill" style="width:62%"></div></div><span>10</span></div><div class="row"><span>£30–40</span><div class="track"><div class="fill" style="width:75%"></div></div><span>12</span></div><div class="row"><span>£40–50</span><div class="track"><div class="fill" style="width:50%"></div></div><span>8</span></div><div class="row"><span>£50–60</span><div class="track"><div class="fill" style="width:100%"></div></div><span>16</span></div></div>
+  <div class="card"><h2>Ratings</h2><div class="row"><span>★★★★★</span><div class="track"><div class="fill" style="width:93%"></div></div><span>14</span></div><div class="row"><span>★★★★</span><div class="track"><div class="fill" style="width:67%"></div></div><span>10</span></div><div class="row"><span>★★★</span><div class="track"><div class="fill" style="width:87%"></div></div><span>13</span></div><div class="row"><span>★★</span><div class="track"><div class="fill" style="width:53%"></div></div><span>8</span></div><div class="row"><span>★</span><div class="track"><div class="fill" style="width:100%"></div></div><span>15</span></div></div>
+</div>
+<div class="grid2">
+  <div class="card"><h2>Last run</h2><table><tr><th>Run finished</th><td>2026-12-20T14:03:11Z</td></tr><tr><th>Duration</th><td>1.47 s</td></tr><tr><th>Requests sent</th><td>0</td></tr><tr><th>Cache hits</th><td>63</td></tr><tr><th>Retries</th><td>0</td></tr><tr><th>Newest page download</th><td>2026-12-20T13:47:01Z</td></tr><tr><th>Since last run</th><td>new 0 · changed 0 · unchanged 60 · gone 0</td></tr></table></div>
+  <div class="card"><h2>Failures and invalid records</h2><p class="ok">None. Every page arrived and every record passed the schema.</p></div>
+</div>
+</main></body></html>

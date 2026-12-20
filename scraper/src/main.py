@@ -19,6 +19,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from dashboard import write_dashboard
 from exports import detect_changes, write_csv
 from fetcher import FetchError, PoliteFetcher
 from models import Book, canonical_url
@@ -168,6 +169,7 @@ def main() -> None:
         "changes_since_last_run": changes,
     }
     write_json(OUTPUT_DIR / "run-report.json", report)
+    write_dashboard(valid, errors, report, OUTPUT_DIR / "dashboard.html")
     print(json.dumps({k: v for k, v in report.items() if k not in ("failures", "changes_since_last_run")}))
     print("changes: " + " ".join(f"{k}={changes[k]}" for k in ("new", "changed", "unchanged", "gone")))
 
