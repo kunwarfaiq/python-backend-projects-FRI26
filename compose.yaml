@@ -13,6 +13,14 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL in .env}
       SUPABASE_KEY: ${SUPABASE_KEY:?set SUPABASE_KEY in .env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      # A17: the LLM provider (three values swap Groq / OpenRouter / Ollama) and its switches.
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_STUB: ${LLM_STUB:-}
+      LLM_ENABLED: ${LLM_ENABLED:-true}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      LLM_PROMPT_VERSION: ${LLM_PROMPT_VERSION:-triage-v1}
     depends_on:
       db:
         condition: service_healthy   # wait until Postgres accepts connections, not just "started"

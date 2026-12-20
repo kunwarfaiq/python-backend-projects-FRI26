@@ -79,5 +79,6 @@ def triage(body: TriageRequest, response: Response):
             "detail": outcome.error,
         })
     response.headers["X-Triage-Source"] = "model"
+    response.headers["X-Triage-Prompt-Version"] = client.prompt_version()
     response.headers["X-Triage-Repairs"] = str(outcome.repairs)
     return outcome.result

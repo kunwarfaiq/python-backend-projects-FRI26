@@ -73,6 +73,10 @@ def timeout_seconds() -> float:
 
 @lru_cache
 def get_client() -> OpenAI:
+    missing = [k for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL") if not os.getenv(k)]
+    if missing:
+        raise LLMUnavailable(503, f"The model is not configured (missing {', '.join(missing)}); "
+                                  "set them in .env, or use LLM_STUB=1.")
     return OpenAI(
         base_url=os.environ["LLM_BASE_URL"],
         api_key=os.environ["LLM_API_KEY"],
@@ -82,7 +86,7 @@ def get_client() -> OpenAI:
 
 
 def model_name() -> str:
-    return os.environ["LLM_MODEL"]
+    return os.getenv("LLM_MODEL", "")
 
 
 @dataclass
@@ -157,6 +161,8 @@ def complete(system_prompt: str, note: str, repair: tuple[str, str] | None = Non
         started = time.monotonic()
         try:
             res = get_client().chat.completions.create(model=model_name(), temperature=TEMPERATURE, messages=messages)
+        except LLMUnavailable:
+            raise  # not configured: nothing to retry
         except Exception as exc:  # noqa: BLE001 - every failure is classified, logged and mapped
             retryable, status, reason = classify(exc)
             wait = retry_after_seconds(exc)

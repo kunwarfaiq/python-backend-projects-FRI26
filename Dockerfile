@@ -20,9 +20,10 @@ ENV PATH="/venv/bin:$PATH" \
 WORKDIR /app
 COPY main.py db.py auth.py ./
 COPY llm/ ./llm/
+COPY prompts/ ./prompts/
 
 # Don't run as root inside the container
-RUN adduser -D -H appuser
+RUN adduser -D -H appuser && mkdir logs && chown appuser logs   # logs/quarantine.jsonl (A17)
 USER appuser
 
 EXPOSE 8000
