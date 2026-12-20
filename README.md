@@ -121,7 +121,7 @@ The three seed tasks are inserted **only when the table is empty**. The check an
 |------|----------------|
 | `main.py` | HTTP layer: routes, validation, status codes. These stayed the same from A1 through A3. |
 | `db.py` | **Repository**, the only module that talks to the database. It uses psycopg 3 with `%s` placeholders (parameterized queries) everywhere. |
-| `Dockerfile` | Builds the API image: `python:3.12-slim`, installs the requirements, runs uvicorn. |
+| `Dockerfile` | Multi-stage build of the API image on `python:3.12-alpine`, running uvicorn as a non-root user. |
 | `compose.yaml` | Two services, `api` and `db` (`postgres:17-alpine`), plus a named volume `taskdata` for the rows. |
 | `.env.example` | The keys you need to set. Copy it to `.env`. |
 
@@ -193,6 +193,16 @@ With only 3 rows, Postgres reads the whole table no matter what. So I measured o
 ```
 
 **About 12× faster.** Before the index, Postgres read all 200,000 rows and threw away 198,000 of them (`Seq Scan`). With the index, it jumps straight to the 2,000 matching rows (`Index Scan`). The index only helps because done tasks are rare here. If half the rows matched, reading the whole table would be just as fast.
+
+### Multi-stage Dockerfile: image size before and after
+
+| Dockerfile | Image size |
+|------------|-----------:|
+| Before: single stage, `python:3.12-slim` | **233 MB** |
+| Single stage, `python:3.12-alpine` (measured for comparison) | 130 MB |
+| **After: multi-stage, alpine, pip removed from the runtime** | **117 MB** |
+
+That's **50% smaller**. Most of the saving came from the smaller **alpine** base. The multi-stage build itself only helped once I used it properly. My first multi-stage attempt was 134 MB, *bigger* than a plain alpine build, because the copied virtualenv still contained its own pip. Removing pip in the build stage, which the app never needs at runtime, brought it down to 117 MB. Multi-stage builds save the most when the build stage needs heavy tools such as compilers. This project installs prebuilt wheels, so there was less to leave behind. The runtime stage also runs as a **non-root user** (`appuser`).
 
 ---
 
