@@ -96,8 +96,10 @@ def run_triage(note: str) -> Outcome:
             outcome.error = None
             return outcome
         except BadAnswer as exc:
-            cut_off = completion.finish_reason == "length"
-            outcome.error = "the answer was cut off at the output token limit" if cut_off else str(exc)
+            outcome.error = {
+                "length": "the answer was cut off at the output token limit",
+                "json_validate_failed": "the model could not produce an answer that fits the schema",
+            }.get(completion.finish_reason, str(exc))
             if attempt == 1:
                 outcome.repairs = 1
                 repair = (completion.text, outcome.error)

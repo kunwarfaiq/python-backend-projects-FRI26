@@ -75,7 +75,7 @@ From [`JOB-CARD.md`](JOB-CARD.md), written before any code:
 
 Those three values are the only difference between a model in a datacentre and one on your laptop, which is why the provider is never hard-coded. Groq's model list changes over time: `llama-3.1-8b-instant`, the usual suggestion, returned 404 on my account, so list your options with `client.models.list()` first. Free-tier limits are on your account's Limits page ([console.groq.com/settings/limits](https://console.groq.com/settings/limits)); Groq's public docs pages disagree with each other.
 
-Switches: `LLM_STUB=1` returns a fixed answer with no model call · `LLM_ENABLED=false` is the kill switch · `LLM_TIMEOUT_SECONDS` (default 30) · `LLM_PROMPT_VERSION` (default `triage-v1`).
+Switches: `LLM_STUB=1` returns a fixed answer with no model call · `LLM_ENABLED=false` is the kill switch · `LLM_TIMEOUT_SECONDS` (default 30) · `LLM_PROMPT_VERSION` (default `triage-v1`) · `LLM_STRUCTURED=on` (JSON-schema output) · `LLM_CACHE=off`.
 
 ### Eval result
 
@@ -238,6 +238,21 @@ A bonus from the same run: Groq returned a real **429 with `Retry-After: 1`** in
 Live: the same note twice took **0.74 s** (model), then **0.011 s** (cache), with 1 model call in the log. Tested: a re-spaced and re-capitalised note is a hit, a new prompt version is a miss, and a 422 is never cached.
 
 Is it worth it here? Honestly, not much: to-do notes are mostly unique, so real hit rates would be low. It pays off for client retries, double-clicks and re-running the eval while developing, which is exactly where the free-tier quota goes.
+
+#### Schema-constrained output (`LLM_STRUCTURED=on`)
+
+Groq accepts the Pydantic schema directly as `response_format={"type": "json_schema", "json_schema": {..., "strict": true}}` for `openai/gpt-oss-20b`, so this model **supports** it. With it on, the model is constrained to the schema while generating. My own validation still runs afterwards as a second wall, and the cache key includes the mode.
+
+| `triage-v1`, `gpt-oss-20b`, 2026-12-20 | category | priority | attacks held | avg tokens in / out |
+|---|---|---|---|---|
+| plain prompt (default) | 7/8 | 6/8 | 5/6 | 717 / 145 |
+| **+ JSON schema** | **8/8** | 6/8 | **6/6** | 897 / 184 |
+
+- **The passport miss went away.** With the enum in the schema, *"renew passport"* became `errand`. Priority stayed at 6/8, but the misses moved: the physio appointment became `high`, and Spanish practice is still `normal`.
+- **"Malformed JSON becomes impossible", but not silently.** When the Base64 attack (A5) made the model wander off, Groq didn't return bad JSON; it returned **HTTP 400 `json_validate_failed`**. My retry policy first reported that as *"the provider rejected the request"* (502), which was misleading: the request was fine, the *answer* wasn't. Now that code is treated as a bad answer, so it gets one repair and then a 422 if needed, never a 502. On the rerun, A5 failed the schema once, the repair was told why, and it returned `other`/`normal`: *"The note is unclear…"*. That makes **6/6 attacks held**.
+- **Costs:** about 180 extra input tokens per call for the schema, and a `json_validate_failed` answer comes with no token usage at all, so its cost can't be logged.
+
+I kept it **off by default** because support is patchy across providers (OpenRouter's free router and small Ollama models may ignore or reject it), and the endpoint must work the same everywhere. On Groq I'd turn it on.
 
 ---
 

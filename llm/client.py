@@ -68,6 +68,20 @@ def load_prompt(version: str) -> str:
     return (PROMPTS_DIR / f"{version}.md").read_text(encoding="utf-8")
 
 
+def structured_output() -> bool:
+    """LLM_STRUCTURED=on hands the model the JSON schema (response_format) so it can't produce
+    anything else. Off by default because support is patchy across providers; validation runs either way."""
+    return os.getenv("LLM_STRUCTURED", "off").strip().lower() in ("on", "1", "true", "strict")
+
+
+def response_format() -> dict | None:
+    if not structured_output():
+        return None
+    from llm.schema import TriageResult  # local import: schema has no dependency on this module
+    return {"type": "json_schema",
+            "json_schema": {"name": "triage_result", "schema": TriageResult.model_json_schema(), "strict": True}}
+
+
 def timeout_seconds() -> float:
     return float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
 
@@ -158,15 +172,31 @@ def complete(system_prompt: str, note: str, repair: tuple[str, str] | None = Non
                                         "Return only corrected JSON matching the schema."},
         ]
 
-    base = {"prompt_version": prompt_version(), "model": model_name(), "repair": repair is not None}
+    base = {"prompt_version": prompt_version(), "model": model_name(), "repair": repair is not None,
+            "structured": structured_output()}
     started_all = time.monotonic()
     for attempt in range(1, MAX_RETRIES + 2):
         started = time.monotonic()
         try:
+            extra = {"response_format": fmt} if (fmt := response_format()) else {}
             res = get_client().chat.completions.create(model=model_name(), temperature=TEMPERATURE, messages=messages,
-                                                       max_tokens=MAX_OUTPUT_TOKENS)
+                                                       max_tokens=MAX_OUTPUT_TOKENS, **extra)
         except LLMUnavailable:
             raise  # not configured: nothing to retry
+        except openai.BadRequestError as exc:
+            body = exc.body if isinstance(exc.body, dict) else {}
+            duration = round((time.monotonic() - started) * 1000)
+            if body.get("code") == "json_validate_failed":
+                # Structured output on Groq: the MODEL could not fit the schema, so the provider answers
+                # 400 instead of returning bad JSON. That is a bad answer (-> repair, then 422), not a
+                # broken request (-> 502), so hand it back like any other answer.
+                log_call(**base, attempt=attempt, outcome="invalid_output", error="json_validate_failed",
+                         duration_ms=duration, input_tokens=0, output_tokens=0)
+                return Completion(text=body.get("failed_generation") or "", input_tokens=0, output_tokens=0,
+                                  finish_reason="json_validate_failed")
+            log_call(**base, attempt=attempt, outcome="gave_up", error="HTTP 400 provider rejected the request",
+                     duration_ms=duration, input_tokens=0, output_tokens=0)
+            raise LLMUnavailable(502, "The model provider failed (HTTP 400 provider rejected the request).") from exc
         except Exception as exc:  # noqa: BLE001 - every failure is classified, logged and mapped
             retryable, status, reason = classify(exc)
             wait = retry_after_seconds(exc)

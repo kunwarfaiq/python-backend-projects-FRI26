@@ -178,6 +178,14 @@ class RetryPolicy(unittest.TestCase):
         lines = [json.loads(r.getMessage()) for r in logs.records]
         return result, fake.chat.completions.create.call_count, [c.args[0] for c in sleep.call_args_list], lines
 
+    def test_structured_output_400_json_validate_failed_is_a_bad_answer_not_a_provider_error(self):
+        err = openai.BadRequestError("Failed to validate JSON", response=httpx.Response(400, request=REQUEST),
+                                     body={"code": "json_validate_failed", "failed_generation": ""})
+        result, calls, waits, lines = self.run_with(err)
+        self.assertIsInstance(result, client.Completion)
+        self.assertEqual((result.finish_reason, calls, waits), ("json_validate_failed", 1, []))
+        self.assertEqual(lines[0]["outcome"], "invalid_output")
+
     def test_401_and_403_fail_fast_with_no_retry(self):
         for code in (400, 401, 403):
             with self.subTest(code=code):

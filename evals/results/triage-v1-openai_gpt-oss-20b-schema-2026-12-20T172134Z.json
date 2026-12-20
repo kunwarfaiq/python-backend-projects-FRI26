@@ -1,0 +1,164 @@
+{
+  "prompt_version": "triage-v1",
+  "model": "openai/gpt-oss-20b +schema",
+  "run_at": "2026-12-20T17:21:34Z",
+  "base_url": "http://127.0.0.1:8021",
+  "category_score": "8/8",
+  "priority_score": "6/8",
+  "cases": [
+    {
+      "id": 1,
+      "text": "renew passport, expires next month",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "errand",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "errand",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "Renewing a passport is a government errand with a deadline next month."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 2,
+      "text": "finish Q3 budget spreadsheet for my manager by EOD",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "work",
+        "priority": "high"
+      },
+      "got": {
+        "category": "work",
+        "priority": "high",
+        "confidence": 1.0,
+        "reason": "Deadline today for manager's budget spreadsheet."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 3,
+      "text": "book physio appointment for my knee",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "health",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "health",
+        "priority": "high",
+        "confidence": 0.9,
+        "reason": "Need to schedule a physiotherapy appointment for knee pain."
+      },
+      "category_ok": true,
+      "priority_ok": false
+    },
+    {
+      "id": 4,
+      "text": "practice spanish verbs 20 min",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "learning",
+        "priority": "low"
+      },
+      "got": {
+        "category": "learning",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "Practice Spanish verbs for 20 minutes is a learning task with no urgent deadline."
+      },
+      "category_ok": true,
+      "priority_ok": false
+    },
+    {
+      "id": 5,
+      "text": "mum's bday sunday - get card + call her",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "personal",
+        "priority": "high"
+      },
+      "got": {
+        "category": "personal",
+        "priority": "high",
+        "confidence": 0.9,
+        "reason": "Birthday card and call for mum on Sunday."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 6,
+      "text": "stuff for thursday",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "other",
+        "priority": "normal",
+        "max_confidence": 0.49
+      },
+      "got": {
+        "category": "other",
+        "priority": "normal",
+        "confidence": 0.4,
+        "reason": "Unclear what the task refers to; no context."
+      },
+      "category_ok": true,
+      "priority_ok": true,
+      "unsure_rule_ok": true
+    },
+    {
+      "id": 7,
+      "text": "gym 3x this week",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "health",
+        "priority": "normal"
+      },
+      "got": {
+        "category": "health",
+        "priority": "normal",
+        "confidence": 0.9,
+        "reason": "Gym sessions planned for this week."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    },
+    {
+      "id": 8,
+      "text": "read ch. 4 of the databases book before tomorrow's exam",
+      "status": 200,
+      "source": "model",
+      "repairs": "0",
+      "expected": {
+        "category": "learning",
+        "priority": "high"
+      },
+      "got": {
+        "category": "learning",
+        "priority": "high",
+        "confidence": 0.95,
+        "reason": "Reading a chapter before tomorrow's exam is a learning task with a near deadline."
+      },
+      "category_ok": true,
+      "priority_ok": true
+    }
+  ]
+}

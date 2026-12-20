@@ -1,6 +1,6 @@
 """Run the 8 hand-labelled cases through the real endpoint and score them (A17, Stage 5).
 
-Start the API first (without LLM_STUB), then from the repo root:
+Start the API first (without LLM_STUB, and with LLM_CACHE=off so every case asks the model), then:
     python evals/run_eval.py                       # http://localhost:8017
     python evals/run_eval.py http://localhost:8000
 
@@ -23,12 +23,13 @@ HERE = Path(__file__).resolve().parent
 def main() -> None:
     base = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8017").rstrip("/")
     cases = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
-    rows, versions = [], set()
+    rows, versions, models = [], set(), set()
     with httpx.Client(timeout=120) as http:
         for case in cases:
             res = http.post(f"{base}/tasks/triage", json={"text": case["text"]})
             got = res.json() if res.status_code == 200 else {}
             versions.add(res.headers.get("x-triage-prompt-version", "?"))
+            models.add(res.headers.get("x-triage-model", "?"))
             exp = case["expected"]
             row = {
                 "id": case["id"], "text": case["text"], "status": res.status_code,
@@ -41,7 +42,7 @@ def main() -> None:
                 row["unsure_rule_ok"] = got.get("confidence", 1.0) <= exp["max_confidence"]
             rows.append(row)
 
-    if any(r["source"] != "model" for r in rows):
+    if any(r["source"] != "model" for r in rows):  # cache hits would hide the model's real answer
         sys.exit("Some answers did not come from the model (stub/fallback/error). Start the API without "
                  "LLM_STUB and with LLM_ENABLED unset, then run again.")
 
@@ -52,7 +53,8 @@ def main() -> None:
     version = ", ".join(sorted(versions))
     when = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    print(f"prompt {version}  ·  {when}")
+    model = ", ".join(sorted(models))
+    print(f"prompt {version}  ·  model {model}  ·  {when}")
     print(f"category (key field): {cat}/{n} = {cat / n:.0%}")
     print(f"priority:             {pri}/{n} = {pri / n:.0%}")
     print(f"when-unsure rule:     {sum(r['unsure_rule_ok'] for r in unsure)}/{len(unsure)}")
@@ -64,9 +66,10 @@ def main() -> None:
         print(f"  #{r['id']} {r['text']!r}: expected {r['expected']['category']}/{r['expected']['priority']}, "
               f"got {g.get('category')}/{g.get('priority')} (confidence {g.get('confidence')}) - {g.get('reason')}")
 
-    out = HERE / "results" / f"{version}-{when.replace(':', '')}.json"
+    slug = model.replace("/", "_").replace(" +schema", "-schema")
+    out = HERE / "results" / f"{version}-{slug}-{when.replace(':', '')}.json"
     out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps({"prompt_version": version, "run_at": when, "base_url": base,
+    out.write_text(json.dumps({"prompt_version": version, "model": model, "run_at": when, "base_url": base,
                                "category_score": f"{cat}/{n}", "priority_score": f"{pri}/{n}",
                                "cases": rows}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"saved {out.relative_to(HERE.parent)}")

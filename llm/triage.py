@@ -93,6 +93,7 @@ def triage(body: TriageRequest, response: Response):
         })
     response.headers["X-Triage-Source"] = "model"
     response.headers["X-Triage-Prompt-Version"] = client.prompt_version()
+    response.headers["X-Triage-Model"] = client.model_name() + (" +schema" if client.structured_output() else "")
     response.headers["X-Triage-Repairs"] = str(outcome.repairs)
     if cache_key:
         cache.put(cache_key, outcome.result)  # only validated answers are ever cached

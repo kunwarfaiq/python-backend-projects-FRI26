@@ -30,7 +30,8 @@ def enabled() -> bool:
 
 def key(note: str, prompt_version: str, model: str) -> str:
     normalised = " ".join(note.lower().split())
-    return hashlib.sha256(f"{prompt_version}\n{model}\n{normalised}".encode("utf-8")).hexdigest()
+    mode = "structured" if os.getenv("LLM_STRUCTURED", "off").strip().lower() in ("on", "1", "true", "strict") else "plain"
+    return hashlib.sha256(f"{prompt_version}\n{model}\n{mode}\n{normalised}".encode("utf-8")).hexdigest()
 
 
 def get(k: str) -> TriageResult | None:
