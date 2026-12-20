@@ -88,6 +88,14 @@ content-type: application/json
 
 ---
 
+## Swagger UI
+
+Interactive API docs are served at **http://localhost:8000/docs**:
+
+![Swagger UI](docs/swagger.png)
+
+---
+
 ## The data in Postgres
 
 ![psql showing the tasks table and its rows](docs/postgres-data.png)
