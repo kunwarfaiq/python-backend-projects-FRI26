@@ -1,4 +1,4 @@
-"""Task API – a simple CRUD to-do service built with FastAPI, backed by SQLite."""
+"""Task API – a simple CRUD to-do service built with FastAPI, backed by PostgreSQL."""
 
 from typing import Literal
 
@@ -13,7 +13,7 @@ db.init_db()
 
 app = FastAPI(
     title="Task API",
-    description="A lightweight CRUD to-do service backed by SQLite (tasks.db).",
+    description="A lightweight CRUD to-do service backed by PostgreSQL.",
     version="1.0",
 )
 
@@ -75,7 +75,7 @@ def health():
 @app.get(
     "/tasks",
     summary="List all tasks",
-    description="Return every task stored in the SQLite database.",
+    description="Return every task stored in the PostgreSQL database.",
     responses={200: {"description": "A JSON array of task objects"}},
 )
 def list_tasks(

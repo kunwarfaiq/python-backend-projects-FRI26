@@ -1,15 +1,13 @@
-"""Repository: the ONE module that talks to the database.
+"""Repository: the ONE module that talks to the database (PostgreSQL via psycopg).
 
-A3 moves storage from SQLite to PostgreSQL (running in Docker), one stage at a time:
-  Stage 1 - connect to Postgres via DATABASE_URL, create + seed the table
-  Stage 2 - reads move to Postgres  (this commit)
-  Stage 3 - writes move to Postgres, SQLite is removed
+Routes in main.py never see SQL. They call these functions and get plain dicts
+back, which is why storage could move memory -> SQLite -> Postgres without the
+API changing. Every query uses %s placeholders (parameterized queries); user
+input is never glued into SQL text.
 """
 
 import os
-import sqlite3
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Iterator
 
 import psycopg
@@ -59,37 +57,6 @@ def init_db() -> None:
                     "INSERT INTO tasks (title, done) VALUES (%s, %s)",
                     [(t["title"], t["done"]) for t in SEED_TASKS],
                 )
-    _init_sqlite()  # temporary: reads/writes still use SQLite until Stages 2-3
-
-
-# ---------------------------------------------------------------------------
-# Legacy SQLite storage (A2). Removed once every function has moved to Postgres.
-# ---------------------------------------------------------------------------
-DB_FILE = Path(__file__).resolve().parent / "tasks.db"
-
-
-@contextmanager
-def _sqlite_connection() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
-
-
-def _init_sqlite() -> None:
-    with _sqlite_connection() as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS tasks ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
-        )
-        if conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0:
-            conn.executemany(
-                "INSERT INTO tasks (title, done) VALUES (?, ?)",
-                [(t["title"], 1 if t["done"] else 0) for t in SEED_TASKS],
-            )
 
 
 def _row_to_dict(row: dict[str, Any]) -> dict[str, Any]:
@@ -150,41 +117,37 @@ def get_task(task_id: int) -> dict[str, Any] | None:
 
 
 def create_task(title: str) -> dict[str, Any]:
-    """Insert a new task (done = 0) and return it with the id SQLite assigned."""
-    with _sqlite_connection() as conn:
-        cursor = conn.execute(
-            "INSERT INTO tasks (title, done) VALUES (?, ?)", (title, 0)
-        )
-        return {"id": cursor.lastrowid, "title": title, "done": False}
+    """Insert a new task (done = false). RETURNING hands back the row, id included."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "INSERT INTO tasks (title, done) VALUES (%s, %s) RETURNING *", (title, False)
+        ).fetchone()
+        return _row_to_dict(row)
 
 
 def update_task(task_id: int, title: str, done: bool) -> dict[str, Any] | None:
     """Overwrite title/done for a task. Returns the updated task, or None if missing."""
-    with _sqlite_connection() as conn:
-        cursor = conn.execute(
-            "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
-            (title, 1 if done else 0, task_id),
-        )
-        if cursor.rowcount == 0:
-            return None
-        return {"id": task_id, "title": title, "done": done}
+    with get_connection() as conn:
+        row = conn.execute(
+            "UPDATE tasks SET title = %s, done = %s WHERE id = %s RETURNING *",
+            (title, done, task_id),
+        ).fetchone()
+        return _row_to_dict(row) if row else None
 
 
 def delete_task(task_id: int) -> bool:
     """Delete a task by id. Returns True if a row was deleted."""
-    with _sqlite_connection() as conn:
-        cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        return cursor.rowcount > 0
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+        return cur.rowcount > 0
 
 
 def reset_to_seed() -> None:
-    """Restore table to seed tasks."""
-    with _sqlite_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM tasks")
-        cursor.execute("DELETE FROM sqlite_sequence WHERE name='tasks'")
-        cursor.executemany(
-            "INSERT INTO tasks (title, done) VALUES (?, ?)",
-            [(t["title"], 1 if t["done"] else 0) for t in SEED_TASKS],
-        )
-        conn.commit()
+    """Restore the table to the three seed tasks, with ids starting from 1 again."""
+    with get_connection() as conn:
+        conn.execute("TRUNCATE tasks RESTART IDENTITY")
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO tasks (title, done) VALUES (%s, %s)",
+                [(t["title"], t["done"]) for t in SEED_TASKS],
+            )

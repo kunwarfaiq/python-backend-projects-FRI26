@@ -1,34 +1,59 @@
 """Endpoint tests: the same requests/responses as the Assignment 1 curl session.
 
-These tests only talk HTTP to the API. They know nothing about lists or SQL, so
-the exact same tests passed against the in-memory version and pass against SQLite.
+These tests only talk HTTP to the API. They know nothing about lists, SQLite or
+Postgres, so the exact same tests passed against the in-memory version (A1),
+SQLite (A2) and Postgres (A3).
+
+They run against a separate database ("tasks_test" on the same server, created
+automatically), so your real tasks are never touched. Postgres must be running.
 
 Run with:  python -m unittest -v
 """
 
-import tempfile
+import os
 import unittest
-from pathlib import Path
 
+import psycopg
+from psycopg import sql
 from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import db
 import main
 
+# Same server as DATABASE_URL, different database name (override with TEST_DATABASE_URL).
+_params = conninfo_to_dict(db.DATABASE_URL)
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL") or make_conninfo(
+    db.DATABASE_URL, dbname=f"{_params.get('dbname', 'tasks')}_test"
+)
+
+
+def _ensure_test_database() -> None:
+    """CREATE DATABASE can't run inside a transaction, hence autocommit."""
+    name = conninfo_to_dict(TEST_DATABASE_URL)["dbname"]
+    admin_url = make_conninfo(TEST_DATABASE_URL, dbname="postgres")
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
+        if not exists:
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+
+
+_ensure_test_database()
+
 
 class TaskApiTests(unittest.TestCase):
     def setUp(self):
-        # Every test gets its own throw-away database file, so tests never touch
-        # your real tasks.db and never depend on each other.
-        self._tmp = tempfile.TemporaryDirectory()
-        self._real_db = db.DB_FILE
-        db.DB_FILE = Path(self._tmp.name) / "test_tasks.db"
+        # Every test starts from a brand-new table in the test database, so tests
+        # never touch your real tasks and never depend on each other.
+        self._real_url = db.DATABASE_URL
+        db.DATABASE_URL = TEST_DATABASE_URL
+        with db.get_connection() as conn:
+            conn.execute("DROP TABLE IF EXISTS tasks")
         db.init_db()
         self.client = TestClient(main.app)
 
     def tearDown(self):
-        db.DB_FILE = self._real_db
-        self._tmp.cleanup()
+        db.DATABASE_URL = self._real_url
 
     # -- Read ---------------------------------------------------------------
     def test_list_returns_three_seeded_tasks(self):
@@ -113,7 +138,7 @@ class TaskApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
         self.assertIn("error", r.json())
 
-    # -- SQLite-specific: persistence and seeding ----------------------------
+    # -- Storage-specific: persistence and seeding ------------------------------
     def test_data_survives_restart(self):
         self.client.post("/tasks", json={"title": "Survive me"})
         # A "restart" = the app starting up again against the same file.
