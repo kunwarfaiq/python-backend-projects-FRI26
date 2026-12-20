@@ -50,6 +50,7 @@ All credentials come from environment variables. Nothing is hardcoded in the cod
 | `DATABASE_URL` | the app, when run **outside** Docker (`uvicorn main:app`) | `postgres://postgres:change-me@localhost:5432/tasks` |
 | `SUPABASE_URL` | the app: your Supabase project | `https://your-project-ref.supabase.co` |
 | `SUPABASE_KEY` | the app: the **public** anon / publishable key | `sb_publishable_…` |
+| `ADMIN_EMAILS` | the app: comma-separated emails allowed into `/protected/admin` (optional) | `admin@example.com` |
 
 Inside compose, the app's `DATABASE_URL` is built from the three `POSTGRES_*` values and points at the service name **`db`**, not `localhost`. Inside the compose network, `localhost` would mean the API container itself.
 
