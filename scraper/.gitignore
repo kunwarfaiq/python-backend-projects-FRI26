@@ -1,0 +1,8 @@
+# Cached HTML pages: re-created by running the scraper; never commit hundreds of pages
+cache/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
