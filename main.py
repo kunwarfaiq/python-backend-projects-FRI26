@@ -6,14 +6,18 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 
+import auth
 import db
 
 # Initialize database on app startup / import
 db.init_db()
 
+if auth.check_connection():
+    auth.log.info("Server running and connected to Supabase (%s)", auth.SUPABASE_URL)
+
 app = FastAPI(
     title="Task API",
-    description="A lightweight CRUD to-do service backed by PostgreSQL.",
+    description="A CRUD to-do service backed by PostgreSQL, with Supabase Auth for sign-up, login and protected routes.",
     version="1.0",
 )
 

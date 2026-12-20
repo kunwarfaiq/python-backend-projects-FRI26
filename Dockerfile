@@ -18,7 +18,7 @@ ENV PATH="/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY main.py db.py ./
+COPY main.py db.py auth.py ./
 
 # Don't run as root inside the container
 RUN adduser -D -H appuser
