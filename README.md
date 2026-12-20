@@ -28,7 +28,9 @@ Interactive Swagger docs are at **http://localhost:8000/docs**.
 |----------|------------------|----------------------------|---------|-----------|
 | `GET`    | `/`              | API metadata               | 200     | —         |
 | `GET`    | `/health`        | Health check               | 200     | —         |
-| `GET`    | `/tasks`         | List all tasks             | 200     | —         |
+| `GET`    | `/tasks`         | List tasks (`?done=`, `?search=`, `?sort=title`, `?limit=`, `?offset=`) | 200 | 400 |
+| `GET`    | `/stats`         | Total / done / open counts | 200     | —         |
+| `POST`   | `/reset`         | Restore the 3 seed tasks   | 200     | —         |
 | `GET`    | `/tasks/{id}`    | Get one task               | 200     | 404       |
 | `POST`   | `/tasks`         | Create a task              | 201     | 400       |
 | `PUT`    | `/tasks/{id}`    | Update title and/or done   | 200     | 400, 404  |
@@ -141,3 +143,44 @@ With the server running, I opened `tasks.db` directly and ran these queries in t
 **Example query:** `SELECT * FROM tasks WHERE done = 1;` returned only the one completed task, `Read a book`. The `done` column stores booleans as `0`/`1`, and the API turns them back into `false`/`true`.
 
 **What I noticed:** I never restarted the server. Each change I made by hand showed up in the next API call, because the API and the SQL tool read the **same file**. Nothing needs syncing, because there is only one source of truth. (Afterwards I called `POST /reset` to restore the three seed tasks.)
+
+---
+
+## Extras: letting the database do the work
+
+| Feature | Request | SQL behind it |
+|---------|---------|---------------|
+| Search | `GET /tasks?search=milk` | `WHERE title LIKE ? ESCAPE '\'` with `%milk%` (`%` and `_` are escaped so they match literally) |
+| Filter by status | `GET /tasks?done=true` | `WHERE done = ?` |
+| Sort alphabetically | `GET /tasks?sort=title` | `ORDER BY title COLLATE NOCASE` (column names can't be `?` parameters, so the sort column comes from a fixed whitelist) |
+| Paging | `GET /tasks?limit=2&offset=1` | `LIMIT ? OFFSET ?` |
+| Statistics | `GET /stats` | `SELECT COUNT(*), SUM(done) FROM tasks` |
+
+In Assignment 1, these filters were Python list comprehensions over every task. Now SQLite does the filtering and returns only the rows we asked for.
+
+### Index
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_tasks_done ON tasks (done);
+```
+
+**What an index is for:** it works like a book's index. SQLite can jump straight to the rows where `done = 1` instead of reading every row in the table.
+
+### Transaction around the seed
+
+The three seed inserts run inside one `BEGIN IMMEDIATE … COMMIT` transaction. **Why it matters:** the seed is all-or-nothing. A crash halfway through can't leave just 1 or 2 seed tasks behind. That half-finished state would also block the seed forever, because the table would no longer be empty.
+
+---
+
+## Proof the API didn't change
+
+`test_api.py` contains 15 endpoint tests that replay the Assignment 1 `curl` session over HTTP: list, get, create, update, delete, and every 400/404 case. Each test runs against its own temporary database, so your real `tasks.db` is never touched.
+
+```bash
+python -m unittest -v
+```
+
+I also ran this **same test file against the Assignment 1 in-memory version** (commit `d980cd5`). The 13 endpoint tests passed on both versions. The only test that failed on the in-memory version was `test_data_survives_restart`, which is the one thing the database was added to fix.
+
+**Why that's the proof:** the tests only send HTTP requests and check status codes and JSON. They know nothing about lists or SQL. Identical tests pass on both versions, so a client can't tell the storage changed. That's what "storage is just an implementation detail" means. The API is the promise, and the database is only where the promise is kept.
+
