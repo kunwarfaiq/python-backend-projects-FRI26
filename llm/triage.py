@@ -5,6 +5,7 @@ import os
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from llm import client
 from llm.schema import Category, Priority, TriageRequest, TriageResult
 
 router = APIRouter(tags=["triage (A17)"])
@@ -35,5 +36,9 @@ def stub_mode() -> bool:
 def triage(body: TriageRequest):
     if stub_mode():
         return STUB_RESULT
-    # Stage 2 wires the real model call in here. Until then: say so, don't fake an answer.
-    return JSONResponse(status_code=501, content={"error": "Model call not wired yet; set LLM_STUB=1"})
+    # Stage 2: real model call, raw text returned AS-IS for inspection only.
+    # Stage 3 replaces this with parse -> validate -> repair -> quarantine.
+    version = client.prompt_version()
+    result = client.complete(client.load_prompt(version), body.text)
+    return JSONResponse(content={"prompt_version": version, "model": client.model_name(),
+                                 "raw_model_text": result.text})

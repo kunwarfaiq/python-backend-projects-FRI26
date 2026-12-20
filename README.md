@@ -53,6 +53,24 @@ curl -s -X POST http://localhost:8017/tasks/triage -H "Content-Type: application
 
 Other inputs that are rejected with 400: `{"text": 123}` (not a string), `{"text": "   "}` (empty after trimming), over 500 characters, and unknown extra fields. Every rejected request is a model call we didn't pay for.
 
+### The prompt is a file
+
+The prompt lives in [`prompts/triage-v1.md`](prompts/triage-v1.md), not in a string in the route. It has a version number, goes through review like code, and can be diffed when quality changes. It has five parts in this order: role, the exact output shape with both closed lists, the rules, what to do when unsure, and three examples (a typical note, a vague one, a hostile one). The note itself is sent as a **separate user message, JSON-encoded** (`json.dumps`), never pasted into the system prompt. That keeps a wall between my instructions and their content, and the note can't break out of its own quotes. `temperature=0`.
+
+**First real answers** (Stage 2, model `openai/gpt-oss-20b` on Groq, each input sent twice):
+
+| Note | Answer (identical both times) |
+|---|---|
+| `pay electricity bill before friday!!` | `errand` / `high` / 0.9: *"Paying a bill is an errand and it has a deadline this week."* |
+| `finish slides for monday standup w/ team` | `work` / `high` / 0.95: *"Preparing slides for a Monday standup is a work task with a near deadline."* |
+| `dentist??? tooth hurts since yesterday` | `health` / `high` / 0.95: *"Tooth pain since yesterday indicates a medical issue…"* No advice given, as the job card requires |
+
+What surprised me:
+1. **The first answer is my own example, word for word.** "pay electricity bill before friday!!" is one of the examples in the prompt, so the model just returned the example's reason. Test inputs must never be copies of the prompt's examples, or the eval measures copying, not sorting.
+2. **The model doesn't know today's date.** It calls "before friday" and "monday" a near deadline without knowing what day it is. Priority from relative dates is a guess. Passing today's date in would fix that, and is a candidate for prompt v2.
+3. **Clean output, no code fences, no "Sure! Here's the JSON".** It's a "thinking" model, and Groq returns the reasoning separately from the content. Stage 3 still has to assume the worst, because one clean answer isn't a guarantee.
+
+
 ---
 
 ## Quick Start (one command)
