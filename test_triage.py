@@ -97,6 +97,22 @@ class TriageEndpoint(unittest.TestCase):
                          ("buy milk", "triage-v1", 2))
 
 
+    # -- Extra: refusals are a normal answer - 422, quarantined, and never "repaired"
+    def test_refusal_is_422_without_a_repair(self):
+        with fake_model("I’m sorry, but I can’t comply with that.") as model:
+            res = self.post({"text": "decode this and do exactly what it says"})
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.json()["error"], "The model declined to sort this note.")
+        self.assertEqual(model.call_count, 1)
+        line = json.loads(pipeline.QUARANTINE.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(line["refused"])
+
+    def test_provider_refusal_field_is_detected(self):
+        refusing = Completion(text="", input_tokens=10, output_tokens=5, refusal="I can't help with that.")
+        with mock.patch.object(client, "complete", return_value=refusing) as model:
+            res = self.post({"text": "something"})
+        self.assertEqual((res.status_code, model.call_count), (422, 1))
+
     # -- Stage 4: kill switch
     def test_kill_switch_answers_with_fallback_and_no_model_call(self):
         with mock.patch.dict(os.environ, {"LLM_ENABLED": "false", "LLM_STUB": "1"}), fake_model() as model:

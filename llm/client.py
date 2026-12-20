@@ -38,6 +38,7 @@ BACKOFF_BASE = 1.0
 JITTER = 0.25            # up to this many seconds added at random to each wait
 MAX_RETRY_AFTER = 20.0   # a provider asking us to wait longer than this: give up, don't hold the request
 RETRY_BUDGET = 45.0      # never start a retry that would push one request past this many seconds
+MAX_OUTPUT_TOKENS = 600  # an answer is ~150 tokens incl. reasoning; a refusal + repair once burned 2048
 
 cost_log = logging.getLogger("llm.calls")
 if not cost_log.handlers:
@@ -94,6 +95,8 @@ class Completion:
     text: str
     input_tokens: int
     output_tokens: int
+    refusal: str | None = None       # the provider's explicit refusal field, if it sent one
+    finish_reason: str | None = None  # "length" = cut off at MAX_OUTPUT_TOKENS
 
 
 def retry_after_seconds(exc: Exception) -> float | None:
@@ -160,7 +163,8 @@ def complete(system_prompt: str, note: str, repair: tuple[str, str] | None = Non
     for attempt in range(1, MAX_RETRIES + 2):
         started = time.monotonic()
         try:
-            res = get_client().chat.completions.create(model=model_name(), temperature=TEMPERATURE, messages=messages)
+            res = get_client().chat.completions.create(model=model_name(), temperature=TEMPERATURE, messages=messages,
+                                                       max_tokens=MAX_OUTPUT_TOKENS)
         except LLMUnavailable:
             raise  # not configured: nothing to retry
         except Exception as exc:  # noqa: BLE001 - every failure is classified, logged and mapped
@@ -183,10 +187,13 @@ def complete(system_prompt: str, note: str, repair: tuple[str, str] | None = Non
             continue
 
         usage = res.usage
+        choice = res.choices[0]
         completion = Completion(
-            text=res.choices[0].message.content or "",
+            text=choice.message.content or "",
             input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
             output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            refusal=getattr(choice.message, "refusal", None),
+            finish_reason=getattr(choice, "finish_reason", None),
         )
         log_call(**base, attempt=attempt, outcome="ok", duration_ms=round((time.monotonic() - started) * 1000),
                  input_tokens=completion.input_tokens, output_tokens=completion.output_tokens)

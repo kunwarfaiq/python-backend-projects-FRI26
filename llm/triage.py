@@ -71,6 +71,12 @@ def triage(body: TriageRequest, response: Response):
         # 504 when the model was too slow, 503 when rate-limited, 502 for other provider failures.
         headers = {"Retry-After": str(max(1, round(exc.retry_after)))} if exc.retry_after else None
         return JSONResponse(status_code=exc.http_status, content={"error": exc.message}, headers=headers)
+    if outcome.result is None and outcome.refused:
+        # A refusal is a normal response, not a crash: say so plainly, no repair was attempted.
+        return JSONResponse(status_code=422, content={
+            "error": "The model declined to sort this note.",
+            "detail": "Refusals are not retried. The note was quarantined for review.",
+        })
     if outcome.result is None:
         # Valid JSON or not, the model's answer broke the contract twice. The raw text stays in
         # logs/quarantine.jsonl; the caller gets a clear 422, never the model's words.
