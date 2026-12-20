@@ -5,6 +5,23 @@ Tasks live in a file called `tasks.db`, so your data **survives a server restart
 
 ---
 
+## Assignment A3: Postgres in Docker
+
+The storage is moving for the third time: **memory (A1) → SQLite (A2) → PostgreSQL in a container (A3)**. The SQLite version is preserved under the git tag [`a2`](../../tree/a2).
+
+### Start Postgres (Stage 0)
+
+```bash
+docker run --name taskdb -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=tasks \
+  -p 5432:5432 -v taskdata:/var/lib/postgresql/data -d postgres:17-alpine
+```
+
+- `docker ps` shows that the `taskdb` container is running.
+- `docker exec -it taskdb psql -U postgres -d tasks` opens a SQL prompt inside the container. Type `\dt` to list tables and `\q` to quit.
+- The image is pinned to `postgres:17-alpine`. The alpine variant is smaller, and Postgres 18+ moved its data directory to `/var/lib/postgresql`, so the unpinned `postgres` image would ignore a volume mounted at `/var/lib/postgresql/data`.
+
+---
+
 ## Quick Start
 
 ```bash

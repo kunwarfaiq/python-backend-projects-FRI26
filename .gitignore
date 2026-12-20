@@ -1,7 +1,10 @@
 __pycache__/
 *.pyc
 *.pyo
+# Secrets: real credentials live in .env, never in git (.env.example IS committed)
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 *.egg-info/
@@ -12,3 +15,4 @@ build/
 *.swp
 *.swo
 tasks.db
+node_modules/
