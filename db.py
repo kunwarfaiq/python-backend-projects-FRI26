@@ -1,8 +1,8 @@
 """Repository: the ONE module that talks to the database.
 
 A3 moves storage from SQLite to PostgreSQL (running in Docker), one stage at a time:
-  Stage 1 - connect to Postgres via DATABASE_URL, create + seed the table  (this commit)
-  Stage 2 - reads move to Postgres
+  Stage 1 - connect to Postgres via DATABASE_URL, create + seed the table
+  Stage 2 - reads move to Postgres  (this commit)
   Stage 3 - writes move to Postgres, SQLite is removed
 """
 
@@ -92,20 +92,21 @@ def _init_sqlite() -> None:
             )
 
 
-def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
-    """Convert a sqlite3.Row into the API's task shape (done as a bool)."""
+def _row_to_dict(row: dict[str, Any]) -> dict[str, Any]:
+    """Keep the API's task shape exactly as before: id, title, done (bool)."""
     return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
 
 
-# Column names can't be "?" parameters, so ORDER BY is chosen from a fixed whitelist.
-SORT_COLUMNS = {"id": "id", "title": "title COLLATE NOCASE"}
+# Column names can't be placeholders, so ORDER BY is chosen from a fixed whitelist.
+# (Postgres has no COLLATE NOCASE; LOWER() gives the same case-insensitive order.)
+SORT_COLUMNS = {"id": "id", "title": "LOWER(title), id"}
 
 
 def get_all_tasks(
     done: bool | None = None,
     search: str | None = None,
     sort: str = "id",
-    limit: int = -1,
+    limit: int | None = None,
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Return tasks, with filtering, sorting and paging done by SQL (not Python loops)."""
@@ -114,39 +115,37 @@ def get_all_tasks(
     params: list[Any] = []
 
     if done is not None:
-        where.append("done = ?")
-        params.append(1 if done else 0)
+        where.append("done = %s")
+        params.append(done)
     if search:
-        # Escape LIKE wildcards so a search for "50%" matches the literal text.
+        # ILIKE = case-insensitive LIKE. Escape wildcards so "50%" matches literally.
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        where.append("title LIKE ? ESCAPE '\\'")
+        where.append("title ILIKE %s")
         params.append(f"%{escaped}%")
 
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += f" ORDER BY {SORT_COLUMNS[sort]} LIMIT ? OFFSET ?"
+    sql += f" ORDER BY {SORT_COLUMNS[sort]} LIMIT %s OFFSET %s"  # LIMIT NULL = no limit
     params += [limit, offset]
 
-    with _sqlite_connection() as conn:
+    with get_connection() as conn:
         rows = conn.execute(sql, params).fetchall()
         return [_row_to_dict(row) for row in rows]
 
 
 def get_stats() -> dict[str, int]:
     """Count tasks with SQL instead of counting in Python."""
-    with _sqlite_connection() as conn:
+    with get_connection() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done FROM tasks"
+            "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE done) AS done FROM tasks"
         ).fetchone()
         return {"total": row["total"], "done": row["done"], "open": row["total"] - row["done"]}
 
 
 def get_task(task_id: int) -> dict[str, Any] | None:
     """Return one task by id, or None if no row matches."""
-    with _sqlite_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM tasks WHERE id = ?", (task_id,)
-        ).fetchone()
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = %s", (task_id,)).fetchone()
         return _row_to_dict(row) if row else None
 
 
