@@ -1,0 +1,14 @@
+{
+  "started_at": "2026-12-20T13:46:01Z",
+  "finished_at": "2026-12-20T13:47:01Z",
+  "duration_seconds": 60.0,
+  "catalogue_pages": 3,
+  "book_urls": 60,
+  "pages_fetched": 63,
+  "cache_hits": 0,
+  "retries": 0,
+  "valid_records": 60,
+  "invalid_records": 0,
+  "failed_pages": 0,
+  "failures": []
+}
