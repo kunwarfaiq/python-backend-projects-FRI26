@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 
 import auth
 import db
+from llm.triage import router as triage_router
 
 # Initialize database on app startup / import
 db.init_db()
@@ -21,6 +22,7 @@ app = FastAPI(
     version="1.0",
 )
 app.include_router(auth.router)
+app.include_router(triage_router)  # POST /tasks/triage (A17)
 app.add_exception_handler(auth.AuthFailure, auth.auth_failure_handler)
 
 
@@ -63,7 +65,7 @@ def root():
     return {
         "name": "Task API",
         "version": "1.0",
-        "endpoints": ["/tasks"],
+        "endpoints": ["/tasks", "/tasks/triage"],
     }
 
 

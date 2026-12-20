@@ -19,6 +19,7 @@ ENV PATH="/venv/bin:$PATH" \
 
 WORKDIR /app
 COPY main.py db.py auth.py ./
+COPY llm/ ./llm/
 
 # Don't run as root inside the container
 RUN adduser -D -H appuser

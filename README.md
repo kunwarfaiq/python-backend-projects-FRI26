@@ -36,6 +36,23 @@ The storage has moved three times while the API stayed the same:
 
 Smoke test (prints `ready`): `python llm/hello.py`
 
+### Try it in five seconds (stub mode, no model call)
+
+Start the API with `LLM_STUB=1` (for example `LLM_STUB=1 uvicorn main:app --port 8017`), then:
+
+```bash
+# valid -> 200 and a schema-shaped answer
+curl -s -X POST http://localhost:8017/tasks/triage -H "Content-Type: application/json" \
+     -d '{"text": "pay electricity bill before friday!!"}'
+# {"category":"errand","priority":"normal","confidence":1.0,"reason":"Stub mode (LLM_STUB=1): fixed answer, no model was called."}
+
+# broken -> 400 naming the field, before any model call
+curl -s -X POST http://localhost:8017/tasks/triage -H "Content-Type: application/json" -d '{}'
+# {"error":"body.text: Field required"}
+```
+
+Other inputs that are rejected with 400: `{"text": 123}` (not a string), `{"text": "   "}` (empty after trimming), over 500 characters, and unknown extra fields. Every rejected request is a model call we didn't pay for.
+
 ---
 
 ## Quick Start (one command)
