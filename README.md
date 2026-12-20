@@ -154,6 +154,23 @@ python -m unittest -v
 
 ---
 
+## Extras
+
+### A real health check
+
+`GET /health` runs `SELECT 1` against Postgres:
+
+```
+db up:    HTTP/1.1 200 OK                   {"status":"ok","db":"ok"}
+db down:  HTTP/1.1 503 Service Unavailable  {"status":"error","db":"unreachable"}
+```
+
+The `api` service in `compose.yaml` has a Docker healthcheck that calls this endpoint, so `docker compose ps` shows `(healthy)` only when the API **and** its database both answer.
+
+**What a load balancer does with it:** it calls `/health` on every app instance every few seconds and stops sending user traffic to any instance that returns an error. Users never reach an instance that can't talk to its database.
+
+---
+
 ## Tech Stack
 
 - Python 3.12, FastAPI, Uvicorn

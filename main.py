@@ -64,12 +64,14 @@ def root():
 @app.get(
     "/health",
     summary="Health check",
-    description="Returns {\"status\": \"ok\"} when the service is running.",
-    responses={200: {"description": "Service is healthy"}},
+    description="Pings the database with SELECT 1. 200 + db 'ok' when healthy, 503 when the database is unreachable.",
+    responses={200: {"description": "API and database are healthy"}, 503: {"description": "Database unreachable"}},
 )
 def health():
-    """Health-check endpoint."""
-    return {"status": "ok"}
+    """Health check that also proves the database answers (SELECT 1)."""
+    if db.ping():
+        return {"status": "ok", "db": "ok"}
+    return JSONResponse(status_code=503, content={"status": "error", "db": "unreachable"})
 
 
 @app.get(

@@ -35,6 +35,16 @@ def get_connection() -> Iterator[psycopg.Connection]:
         yield conn
 
 
+def ping() -> bool:
+    """Return True if the database answers SELECT 1 (used by GET /health)."""
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=2) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except psycopg.Error:
+        return False
+
+
 def init_db() -> None:
     """Create the tasks table if missing and seed three tasks only if it is empty."""
     with get_connection() as conn:  # one transaction: table + seed are all-or-nothing

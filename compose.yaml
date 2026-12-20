@@ -13,6 +13,13 @@ services:
     depends_on:
       db:
         condition: service_healthy   # wait until Postgres accepts connections, not just "started"
+    healthcheck:
+      # GET /health runs SELECT 1, so "healthy" means the API *and* its database answer.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     restart: unless-stopped
 
   db:
