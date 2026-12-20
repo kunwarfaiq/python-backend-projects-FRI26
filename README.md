@@ -67,7 +67,15 @@ Inside compose, the app's `DATABASE_URL` is built from the three `POSTGRES_*` va
 | `GET` | `/protected/profile` | Your id, email, created date | `Authorization: Bearer <token>` | **200** | 401 `Access token required` / `Invalid or expired token` |
 | `GET` | `/public/info` | Public message | none | **200** | — |
 
-There's also `GET /protected/dashboard`, a second protected route that reuses the same guard with no new auth code.
+Extra routes, all built on the same guard:
+
+| Method | Path | Purpose | Auth header | Success | Errors |
+|--------|------|---------|-------------|---------|--------|
+| `GET` | `/protected/dashboard` | Second protected route (proves the guard is reusable) | Bearer | **200** | 401 |
+| `GET` | `/protected/admin` | Admins only (emails listed in `ADMIN_EMAILS`) | Bearer | **200** | 401 not logged in · **403** not an admin |
+| `POST` | `/auth/refresh` | Swap a refresh token for a new access token | none | **200** | 400 missing · 401 invalid/used |
+
+`POST /auth/login` also returns **429** with a `Retry-After` header after 5 failed attempts (see below).
 All errors are JSON `{"error": "..."}`. Every 401 also sends `WWW-Authenticate: Bearer`.
 
 ### Swagger UI with the Authorize padlock
@@ -119,6 +127,75 @@ Security decisions worth knowing:
 - **Logout ends exactly this session.** `client.auth.sign_out()` only ends the session stored inside that client object, and ours store none. So logout calls Supabase's `/logout` with the **user's own token** (`auth.admin.sign_out(token, scope="local")`). That needs no admin key, and other devices stay logged in.
 - **The same login error whether or not the email exists** (`Invalid login credentials`), so nobody can probe which emails have accounts.
 - **Only the public anon / publishable key** is used. The `service_role` key bypasses all security and is never in this project.
+
+### Auth extras and experiments
+
+**What's inside a JWT (decoded).** I decoded a real access token from `POST /auth/login` (the project ref is hidden here):
+
+```
+HEADER  {"alg": "ES256", "kid": "14e81cf9-…", "typ": "JWT"}
+PAYLOAD {
+  "iss": "https://<project-ref>.supabase.co/auth/v1",
+  "sub": "9c17834c-2ec4-4a89-bf7e-44cffe9095c2",     <- the user id
+  "aud": "authenticated",
+  "exp": 1797775906, "iat": 1797772306,               <- valid for exactly 3600 s
+  "email": "test@example.com",
+  "app_metadata": {"provider": "email", "providers": ["email"]},
+  "role": "authenticated",
+  "amr": [{"method": "password", "timestamp": 1797772306}],
+  "session_id": "49df1ad9-…", "is_anonymous": false
+}
+SIGNATURE 86 base64url characters (ES256)
+```
+
+A JWT is just three base64url-encoded parts: a header, a payload of claims (who you are, when the token expires, which session it belongs to) and a signature. Anyone can decode the first two, so **a JWT is signed, not encrypted**. Never put a secret in one. The signature only proves nobody changed the contents.
+
+**Forging doesn't work.** I edited the payload, swapping `sub` for another user id and `email` for `admin@example.com`, and kept the original signature. The result was `401`. Changing one character in the middle of the token also gave `401`.
+
+**Why changing the *last* character can still give 200 (not a hole).** The 64-byte signature is encoded as 86 base64url characters, and the last character carries only 2 real bits. In one token, **15 other letters (`B` to `P`) decoded to exactly the same signature bytes** and were accepted, while a last character that really changed the bytes (`Q`) got `401`. The signed content never changed, so nothing was bypassed. It just means "change the last character" is an unreliable way to test tampering. Change a character in the middle instead.
+
+**401 vs 403.** `GET /protected/admin`:
+
+```
+no token        -> 401 {"error":"Access token required"}      "I don't know who you are"
+normal user     -> 403 {"error":"Admin access required"}      "I know who you are, and no"
+admin user      -> 200 {"message":"Welcome, admin admin@example.com."}
+```
+
+**401 is authentication** (who are you?), and **403 is authorization** (what are you allowed to do?). The admin check is a second dependency (`require_admin`) layered on top of the guard. Admins are listed in `ADMIN_EMAILS` in `.env`, because marking them inside Supabase (`app_metadata`) would need the `service_role` key, which this project never uses.
+
+**The real logout test.** I logged in, called `POST /auth/logout` (204), and then reused **the same access token**:
+
+```
+profile, SAME token after logout -> 401 {"error":"Invalid or expired token"}
+refresh token after logout       -> 400 Invalid Refresh Token: Refresh Token Not Found
+```
+
+Logout is instant here only because the guard asks Supabase (`get_user`) on **every** request, and Supabase checks that the session still exists. A JWT is *stateless*: a server that only checked the signature locally, which is faster and needs no network call, would keep accepting that token until `exp`, up to an hour after logout. That's the trade-off behind "instant logout is genuinely hard with JWTs": you either make a network call per request, keep a revocation list, or accept a short window.
+
+**Refresh flow, and why access tokens are short-lived.** `POST /auth/refresh` exchanges the refresh token for a new access token *and* a new refresh token. Supabase **rotates** them:
+
+```
+refresh with R1 -> 200, new access token + new refresh token R2 (R1 != R2)
+reuse R1 after R2 was used -> 401 {"error":"Invalid or expired refresh token"}
+```
+
+Access tokens last only 1 hour so that a stolen one is useful only briefly, and because they're checked on every request, they're the token most exposed. The longer-lived refresh token is sent only to the refresh endpoint and works once. One detail I measured: reusing R1 *before* R2 had been used still worked, because Supabase tolerates a retry when a client's refresh response got lost. Once R2 was used, R1 was rejected.
+
+**Rate-limiting login (429).**
+
+```
+wrong password #1-#5 -> 401 {"error":"Invalid login credentials"}
+wrong password #6    -> 429 {"error":"Too many failed login attempts. Try again in 895 seconds."}
+correct password while locked -> 429, Retry-After: 894
+different account, same IP    -> 200
+```
+
+**Why brute-force protection lives at login:** it's the only endpoint where an attacker can test password guesses, so it's where guessing has to be slowed down. Limiting by **(client IP, email)** stops one attacker hammering one account without locking that account for everyone else. Even the *correct* password is refused while the limit is active, because otherwise the different response would reveal that a guess was right. The counts live in memory, which is fine for one container. With several instances they would go in Redis. Supabase also applies its own rate limits upstream.
+
+**The expiry experiment (try it yourself).** Log in, copy the `access_token`, wait just over an hour (or lower **JWT expiry** under Authentication → Sessions in the Supabase dashboard), then call `/protected/profile` with it. You get `401 {"error":"Invalid or expired token"}`. `POST /auth/refresh` with the refresh token then gets a working one without re-entering the password.
+
+**Tests.** `test_auth.py` has 13 tests that simulate Supabase's answers with mocks, so they run offline in under a second. They pin down the security rules: strict Bearer parsing (`Authorization: <token>` without the prefix is rejected), fail-closed verification (a Supabase error or an empty response gives 401, an outage gives 503 and never 200), 401 vs 403, the rate-limit window, and that the padlock appears on exactly the four guarded routes.
 
 ---
 
@@ -233,7 +310,7 @@ uvicorn main:app --reload            # reads DATABASE_URL from .env
 python -m unittest -v
 ```
 
-`test_api.py` has 15 endpoint tests that replay the A1 `curl` session over HTTP. They run against a separate **`tasks_test`** database on the same server, which is created automatically, so your real tasks are never touched. Postgres must be running (for example with `docker compose up -d db`).
+`test_api.py` has 15 task-endpoint tests (plus 13 offline auth tests in `test_auth.py`; 28 in total) that replay the A1 `curl` session over HTTP. They run against a separate **`tasks_test`** database on the same server, which is created automatically, so your real tasks are never touched. Postgres must be running (for example with `docker compose up -d db`).
 
 ### Proof the swap didn't change the API
 
