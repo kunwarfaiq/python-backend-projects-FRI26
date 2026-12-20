@@ -49,17 +49,25 @@ class Completion:
     output_tokens: int
 
 
-def complete(system_prompt: str, note: str) -> Completion:
+def complete(system_prompt: str, note: str, repair: tuple[str, str] | None = None) -> Completion:
     """One model call. The note goes in its own user message, JSON-encoded, so it can never
-    become part of the instructions or break out of its own quotes."""
-    res = get_client().chat.completions.create(
-        model=model_name(),
-        temperature=TEMPERATURE,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": json.dumps(note, ensure_ascii=False)},
-        ],
-    )
+    become part of the instructions or break out of its own quotes.
+
+    repair=(broken_answer, error) turns this into the repair retry: the model sees its own
+    rejected answer and exactly why it was rejected.
+    """
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": json.dumps(note, ensure_ascii=False)},
+    ]
+    if repair:
+        broken, error = repair
+        messages += [
+            {"role": "assistant", "content": broken},
+            {"role": "user", "content": f"Your previous answer was rejected for this reason: {error}\n"
+                                        "Return only corrected JSON matching the schema."},
+        ]
+    res = get_client().chat.completions.create(model=model_name(), temperature=TEMPERATURE, messages=messages)
     usage = res.usage
     return Completion(
         text=res.choices[0].message.content or "",

@@ -16,3 +16,6 @@ build/
 *.swo
 tasks.db
 node_modules/
+
+# A17: quarantined model answers (may contain user input)
+logs/

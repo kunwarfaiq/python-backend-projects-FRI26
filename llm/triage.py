@@ -5,7 +5,7 @@ import os
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from llm import client
+from llm import pipeline
 from llm.schema import Category, Priority, TriageRequest, TriageResult
 
 router = APIRouter(tags=["triage (A17)"])
@@ -30,15 +30,24 @@ def stub_mode() -> bool:
     summary="Triage a to-do note with an LLM",
     description="Sorts a messy to-do note into one category and one priority from fixed lists. "
                 "Invalid input is rejected with 400 before any model call.",
-    responses={400: {"description": "Invalid input",
-                     "content": {"application/json": {"example": {"error": "body.text: Field required"}}}}},
+    responses={
+        400: {"description": "Invalid input",
+              "content": {"application/json": {"example": {"error": "body.text: Field required"}}}},
+        422: {"description": "The model's answer failed validation twice (quarantined)",
+              "content": {"application/json": {"example": {
+                  "error": "The model's answer did not match the schema, even after one repair attempt.",
+                  "detail": "category: Input should be 'work', 'personal', 'errand', 'health', 'learning' or 'other'"}}}},
+    },
 )
 def triage(body: TriageRequest):
     if stub_mode():
         return STUB_RESULT
-    # Stage 2: real model call, raw text returned AS-IS for inspection only.
-    # Stage 3 replaces this with parse -> validate -> repair -> quarantine.
-    version = client.prompt_version()
-    result = client.complete(client.load_prompt(version), body.text)
-    return JSONResponse(content={"prompt_version": version, "model": client.model_name(),
-                                 "raw_model_text": result.text})
+    outcome = pipeline.run_triage(body.text)
+    if outcome.result is None:
+        # Valid JSON or not, the model's answer broke the contract twice. The raw text stays in
+        # logs/quarantine.jsonl; the caller gets a clear 422, never the model's words.
+        return JSONResponse(status_code=422, content={
+            "error": "The model's answer did not match the schema, even after one repair attempt.",
+            "detail": outcome.error,
+        })
+    return outcome.result

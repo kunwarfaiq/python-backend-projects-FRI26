@@ -70,6 +70,29 @@ What surprised me:
 2. **The model doesn't know today's date.** It calls "before friday" and "monday" a near deadline without knowing what day it is. Priority from relative dates is a guess. Passing today's date in would fix that, and is a candidate for prompt v2.
 3. **Clean output, no code fences, no "Sure! Here's the JSON".** It's a "thinking" model, and Groq returns the reasoning separately from the content. Stage 3 still has to assume the worst, because one clean answer isn't a guarantee.
 
+### Trust nothing the model says
+
+The model's answer is untrusted input, so it goes through [`llm/pipeline.py`](llm/pipeline.py) before anything is returned:
+
+1. **Parse.** Strip a ```` ```json ```` fence and any chatter, then find the one `{...}` object.
+2. **Validate** with `TriageResult.model_validate_json`: closed lists, `confidence` between 0 and 1, `reason` at most 200 characters, no extra fields.
+3. **Repair once.** If either step failed, make one more call with the same prompt, plus the model's broken answer, the exact error, and *"Your previous answer was rejected for this reason… Return only corrected JSON matching the schema."*
+4. **Give up cleanly.** If the second answer fails too, the endpoint returns **422** and writes a line to `logs/quarantine.jsonl` (git-ignored) with the input, the error, the prompt version and both raw answers. It never crashes, and never guesses a default.
+
+**Raw model text is never returned**, not on success and not on failure. The 422's `detail` is built from the validation errors without the input values, so not one word of the model's answer leaks through.
+
+**Checkpoint, for real:** I temporarily renamed `errand` to `shopping` all through the prompt, restarted and called it:
+
+```json
+{"error": "The model's answer did not match the schema, even after one repair attempt.",
+ "detail": "category: Input should be 'work', 'personal', 'errand', 'health', 'learning' or 'other'"}
+```
+
+The quarantine line held both raw answers, `"category":"shopping"` twice. The repair couldn't help, because the system prompt itself demanded `shopping`; a repair fixes slips, not a broken spec. (My first attempt, *adding* an "always use urgent-stuff" line at the end, didn't break anything. The model stuck to the closed lists in the main rules.) Then I undid the edit and the happy path was back.
+
+[`test_triage.py`](test_triage.py) proves the paths with a fake model, no real calls: bad input is a 400 that costs no call, stub mode, a fenced answer with chatter is parsed, **one repair fixes a bad answer** (the model sees its own answer and the error), and two bad answers mean exactly 2 calls, a 422 with no model text in it, and a quarantine line.
+
+
 
 ---
 
