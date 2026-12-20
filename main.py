@@ -45,8 +45,7 @@ def _next_id() -> int:
 # ---------------------------------------------------------------------------
 def _find_task(task_id: int) -> dict | None:
     """Return a task dict by id, or None."""
-    current_tasks = db.get_all_tasks()
-    return next((t for t in current_tasks if t["id"] == task_id), None)
+    return db.get_task(task_id)
 
 
 # -- Error response models for docs ----------------------------------------

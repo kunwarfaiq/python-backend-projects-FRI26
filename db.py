@@ -1,7 +1,8 @@
 """Database storage layer for Task API using built-in sqlite3."""
 
 import sqlite3
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 DB_FILE = "tasks.db"
 
@@ -12,11 +13,20 @@ SEED_TASKS = [
 ]
 
 
-def get_connection() -> sqlite3.Connection:
-    """Return a database connection with Row factory."""
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    """Open a connection, commit on success / roll back on error, always close.
+
+    Note: sqlite3's own `with conn:` only commits or rolls back — it does NOT
+    close the connection, so we wrap it to make sure the file handle is released.
+    """
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -42,16 +52,25 @@ def init_db() -> None:
             conn.commit()
 
 
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """Convert a sqlite3.Row into the API's task shape (done as a bool)."""
+    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+
+
 def get_all_tasks() -> list[dict[str, Any]]:
     """Return all tasks from database with boolean done field."""
     with get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM tasks")
-        rows = cursor.fetchall()
-        return [
-            {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
-            for row in rows
-        ]
+        rows = conn.execute("SELECT * FROM tasks").fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+
+def get_task(task_id: int) -> dict[str, Any] | None:
+    """Return one task by id, or None if no row matches."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        return _row_to_dict(row) if row else None
 
 
 def reset_to_seed() -> None:
