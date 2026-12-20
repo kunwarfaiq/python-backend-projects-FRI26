@@ -73,6 +73,15 @@ def get_task(task_id: int) -> dict[str, Any] | None:
         return _row_to_dict(row) if row else None
 
 
+def create_task(title: str) -> dict[str, Any]:
+    """Insert a new task (done = 0) and return it with the id SQLite assigned."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO tasks (title, done) VALUES (?, ?)", (title, 0)
+        )
+        return {"id": cursor.lastrowid, "title": title, "done": False}
+
+
 def reset_to_seed() -> None:
     """Restore table to seed tasks."""
     with get_connection() as conn:

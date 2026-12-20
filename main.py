@@ -34,12 +34,6 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 tasks: list[dict] = []
 
 
-def _next_id() -> int:
-    """Return the next available task id."""
-    current_tasks = db.get_all_tasks()
-    return max((t["id"] for t in current_tasks), default=0) + 1
-
-
 # ---------------------------------------------------------------------------
 # Helper
 # ---------------------------------------------------------------------------
@@ -176,8 +170,7 @@ async def create_task(request: Request):
             content={"error": "Field 'title' must be a non-empty string"},
         )
 
-    task = {"id": _next_id(), "title": title.strip(), "done": False}
-    tasks.append(task)
+    task = db.create_task(title.strip())
     return JSONResponse(status_code=201, content=task)
 
 
