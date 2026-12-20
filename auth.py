@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Request, Security
 from fastapi.responses import JSONResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, StrictStr, field_validator
 from supabase import AuthApiError, AuthRetryableError, Client, ClientOptions, create_client
 
@@ -188,10 +189,23 @@ class CurrentUser:
 _verifier = new_client()
 
 
-def get_current_user(authorization: str | None = Header(default=None)) -> CurrentUser:
+# Tells Swagger UI these routes need "Authorization: Bearer <JWT>": this is what draws
+# the Authorize button and the padlocks. auto_error=False because the guard below does
+# its own (stricter) parsing and returns this API's {"error": ...} format.
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    bearerFormat="JWT",
+    description="Paste the access_token from POST /auth/login (without the word Bearer).",
+)
+
+
+def get_current_user(
+    request: Request,
+    _docs: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> CurrentUser:
     """THE guard: a FastAPI dependency. Add `user: CurrentUser = Depends(get_current_user)`
     to any route and its body only runs for a verified user. No auth code in the route itself."""
-    token = extract_bearer_token(authorization)
+    token = extract_bearer_token(request.headers.get("Authorization"))
     if token is None:
         raise AuthFailure(401, "Access token required")
 
